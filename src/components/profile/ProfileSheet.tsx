@@ -367,6 +367,7 @@ function BadgeApplicationModal({ onClose }: { onClose: () => void }) {
 // ── Admin Panel ─────────────────────────────────────────────────
 
 function AdminPanel({ onClose }: { onClose: () => void }) {
+  const showToast = useStore(s => s.showToast)
   const [applications, setApplications] = useState<BadgeApplication[]>([])
   const [loading, setLoading] = useState(true)
   const [processing, setProcessing] = useState<string | null>(null)
@@ -396,8 +397,13 @@ function AdminPanel({ onClose }: { onClose: () => void }) {
 
   const ban = async (userId: string) => {
     if (!confirm('Ban this user? This will restrict their access.')) return
-    await dbBanUser(userId)
-    alert('User banned.')
+    try {
+      await dbBanUser(userId)
+      showToast('User banned.')
+    } catch (e) {
+      console.error('dbBanUser failed', e)
+      showToast('Failed to ban user — check your connection')
+    }
   }
 
   const pending = applications.filter(a => a.status === 'pending')
@@ -405,7 +411,7 @@ function AdminPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-bg-primary flex flex-col">
-      <div className="flex items-center gap-3 px-4 pt-safe py-3 border-b border-white/10">
+      <div className="flex items-center gap-3 px-4 pt-safe-3 pb-3 border-b border-white/10">
         <button onClick={onClose} className="text-gray-400"><X size={20} /></button>
         <div className="flex items-center gap-2">
           <Shield size={16} className="text-accent" />
@@ -812,7 +818,7 @@ export default function ProfileSheet({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-40 bg-bg-primary flex flex-col">
       {/* Header */}
-      <div className="flex-shrink-0 flex items-center gap-3 px-4 pt-safe py-3 border-b border-white/10">
+      <div className="flex-shrink-0 flex items-center gap-3 px-4 pt-safe-3 pb-3 border-b border-white/10">
         <button onClick={onClose} className="text-gray-400"><X size={20} /></button>
         <p className="text-white font-bold">Profile</p>
         <div className="ml-auto flex items-center gap-2">

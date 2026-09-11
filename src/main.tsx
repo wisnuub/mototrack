@@ -10,14 +10,20 @@ import './index.css'
 // the code and leave the user stuck on the login screen.
 if ('serviceWorker' in navigator) {
   let refreshing = false
+  // A controllerchange on a page that loaded with NO existing controller is
+  // just the first-ever SW activation, not an update — reloading then would
+  // tear the app down mid-interaction (e.g. mid-onboarding) for no reason.
+  // Only reload when an already-active controller is being replaced.
+  let hadController = !!navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     const isOAuthCallback =
       window.location.search.includes('code=') ||
       window.location.hash.includes('access_token=')
-    if (!refreshing && !isOAuthCallback) {
+    if (hadController && !refreshing && !isOAuthCallback) {
       refreshing = true
       window.location.reload()
     }
+    hadController = true
   })
 }
 

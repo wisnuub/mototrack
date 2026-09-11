@@ -1178,7 +1178,7 @@ function PeopleSheet({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-bg-primary">
       {/* Header */}
-      <div className="flex items-center gap-3 px-4 pt-safe pt-4 pb-3 border-b border-white/5 flex-shrink-0">
+      <div className="flex items-center gap-3 px-4 pt-safe-4 pb-3 border-b border-white/5 flex-shrink-0">
         <button onClick={onClose} className="text-gray-400 p-1">
           <ChevronLeft size={22} />
         </button>

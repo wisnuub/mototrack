@@ -39,17 +39,25 @@ function haversineMeters(a: [number, number], b: [number, number]): number {
 // Fix Leaflet default icon
 delete (L.Icon.Default.prototype as any)._getIconUrl
 
-function createRiderIcon(color: string, isYou: boolean, avatar = '🏍️', uid = 'r') {
-  const W = isYou ? 64 : 52
+function createRiderIcon(color: string, isYou: boolean, avatar = '🏍️', uid = 'r', label?: { name: string; speed: number }) {
+  const Wpin = isYou ? 64 : 52
   const R = isYou ? 23 : 19          // inner photo/avatar circle radius
   const BORDER = isYou ? 3.5 : 3     // white border ring width
   const rOuter = R + BORDER
-  const CX = W / 2
   const CY = 6 + rOuter              // circle center, with top padding for shadow
   const triHW = 7                    // triangle half-width at base
   const triBase = CY + rOuter - 4    // triangle base y, overlaps circle to avoid gap
   const tipY = CY + rOuter + 12      // tip of the teardrop point
-  const H = tipY + 5
+
+  // Life360-style speed pill under the pin — width estimated from label text
+  const labelText = label ? `${label.name} · ${label.speed > 0 ? `${Math.round(label.speed)} km/h` : 'Stopped'}` : ''
+  const labelW = label ? Math.max(60, Math.round(labelText.length * 6.1) + 20) : 0
+  const labelH = 18
+  const labelGap = 5
+
+  const W = Math.max(Wpin, labelW)
+  const CX = W / 2
+  const H = label ? tipY + labelGap + labelH + 4 : tipY + 5
 
   const isPhoto = avatar.startsWith('http') || avatar.startsWith('data:')
   const borderColor = isYou ? '#ff6b35' : '#ffffff'
@@ -66,6 +74,14 @@ function createRiderIcon(color: string, isYou: boolean, avatar = '🏍️', uid 
     ? `<circle cx="${CX + R - 2}" cy="${CY - R + 5}" r="6.5" fill="#30d158" stroke="white" stroke-width="2"/>`
     : ''
 
+  // Life360-style pill under the pin showing name + live speed
+  const labelY = tipY + labelGap
+  const speedPill = label ? `
+  <g filter="url(#${shadowId})">
+    <rect x="${CX - labelW / 2}" y="${labelY}" width="${labelW}" height="${labelH}" rx="${labelH / 2}" fill="#14151c" stroke="${label.speed > 0 ? color : '#3a3b46'}" stroke-width="1.2"/>
+    <text x="${CX}" y="${labelY + labelH / 2 + 4}" text-anchor="middle" font-size="10.5" font-weight="600" fill="white" font-family="system-ui, sans-serif">${labelText}</text>
+  </g>` : ''
+
   const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="overflow:visible">
   <defs>
     <filter id="${shadowId}" x="-40%" y="-20%" width="180%" height="160%">
@@ -80,6 +96,7 @@ function createRiderIcon(color: string, isYou: boolean, avatar = '🏍️', uid 
   <circle cx="${CX}" cy="${CY}" r="${R}" fill="white"/>
   ${avatarContent}
   ${gpsDot}
+  ${speedPill}
 </svg>`
 
   return L.divIcon({
@@ -481,7 +498,7 @@ function RideShareModal({ elapsed, distanceTraveled, avgSpeed, maxSpeed, stops, 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black">
       {/* Top bar */}
-      <div className="flex items-center justify-between px-4 pt-safe pt-4 pb-3 flex-shrink-0 bg-black">
+      <div className="flex items-center justify-between px-4 pt-safe-4 pb-3 flex-shrink-0 bg-black">
         <div className="flex gap-2">
           {(['story', 'camera'] as const).map(m => (
             <button key={m} onClick={() => setMode(m)}
@@ -988,7 +1005,7 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
           zoomControl={false}
           attributionControl={false}
         >
-          {import.meta.env.VITE_MAPBOX_TOKEN ? (
+          {import.meta.env.VITE_MAPBOX_TOKEN && import.meta.env.VITE_MAPBOX_TOKEN !== 'YOUR_MAPBOX_TOKEN' ? (
             <TileLayer
               url={`https://api.mapbox.com/styles/v1/mapbox/navigation-night-v1/tiles/256/{z}/{x}/{y}@2x?access_token=${import.meta.env.VITE_MAPBOX_TOKEN}`}
               attribution='&copy; <a href="https://www.mapbox.com/">Mapbox</a> &copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>'
@@ -1032,7 +1049,7 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
             <Marker
               key={rider.id}
               position={[rider.position.lat, rider.position.lng]}
-              icon={createRiderIcon(rider.color, false, rider.avatar, rider.id)}
+              icon={createRiderIcon(rider.color, false, rider.avatar, rider.id, rideMode !== 'idle' ? { name: rider.name, speed: rider.speed } : undefined)}
             >
               <Popup className="moto-popup">
                 <div className="bg-bg-card rounded-xl p-3 min-w-[160px]">
@@ -1047,7 +1064,7 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
           {(realPosition || me) && (
             <Marker
               position={realPosition ?? [me!.position.lat, me!.position.lng]}
-              icon={createRiderIcon('#ff6b35', true, myAvatar, 'me')}
+              icon={createRiderIcon('#ff6b35', true, myAvatar, 'me', rideMode !== 'idle' ? { name: 'You', speed: me?.speed ?? 0 } : undefined)}
             >
               <Popup className="moto-popup">
                 <div className="bg-bg-card rounded-xl p-3 min-w-[160px]">

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useStore } from './store/useStore'
-import { supabase, isSupabaseReady } from './lib/supabase'
-import { dbGetProfile, dbGetAdminProfile } from './lib/db'
+import { isSupabaseReady } from './lib/supabase'
+import { dbGetCurrentSession } from './lib/db'
+import { setToken, getToken } from './lib/api'
 import { useRealtimeRiders } from './hooks/useRealtimeRiders'
 import { useRealtimeMessages } from './hooks/useRealtimeMessages'
 import BottomNav from './components/layout/BottomNav'
@@ -127,7 +128,7 @@ function RideLauncher({
   if (step === 'route') return (
     <div className="fixed inset-0 z-30 bg-bg-primary flex flex-col">
       {/* Header */}
-      <div className="flex items-center gap-3 px-4 pt-safe pt-4 pb-3 border-b border-white/5 bg-bg-primary flex-shrink-0">
+      <div className="flex items-center gap-3 px-4 pt-safe-4 pb-3 border-b border-white/5 bg-bg-primary flex-shrink-0">
         <button onClick={() => setStep('style')} className="text-gray-400 text-xl w-8">←</button>
         <div className="flex-1">
           <h2 className="text-white font-bold text-lg">Plan Your Route</h2>
@@ -283,7 +284,7 @@ function InstallBanner() {
     // Show banner after brief delay
     const t = setTimeout(() => setVisible(true), 2500)
     return () => { window.removeEventListener('beforeinstallprompt', handler); clearTimeout(t) }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
 
   const dismiss = () => {
     localStorage.setItem('install-dismissed', String(Date.now()))
@@ -394,60 +395,44 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, [showProfile, showLauncher])
 
-  // Handle Supabase auth state (OAuth redirect + session restore)
+  // Restore session from a stored token on page load (handles both
+  // returning users and landing back from the Google OAuth redirect,
+  // which delivers a token in the URL hash — see /auth/callback handling below).
   useEffect(() => {
-    if (!isSupabaseReady) return
-
-    const applySession = async (sbUser: { id: string; email?: string; user_metadata?: any; app_metadata?: any }) => {
-      try {
-        const [profile, adminProfile] = await Promise.all([
-          dbGetProfile(sbUser.id).catch(() => null),
-          dbGetAdminProfile(sbUser.id).catch(() => ({ isAdmin: false, badges: [] })),
-        ])
-        useStore.setState({
-          user: {
-            id: sbUser.id,
-            name: profile?.name ?? sbUser.user_metadata?.full_name ?? sbUser.email?.split('@')[0] ?? 'Rider',
-            email: sbUser.email ?? '',
-            avatar: profile?.avatar ?? '🤙',
-            username: profile?.username ?? undefined,
-            provider: sbUser.app_metadata?.provider === 'google' ? 'google' : 'email',
-            badges: (profile?.badges ?? adminProfile.badges) as BadgeType[],
-            ...(adminProfile.isAdmin ? { isAdmin: true } : {}),
-          },
-          ...(profile?.name ? { setupCompletedForUserId: sbUser.id } : {}),
-        })
-        loadUserData(sbUser.id).catch(() => {})
-      } catch {
-        // profile fetch failed — still sign the user in with basic info
-        useStore.setState({
-          user: {
-            id: sbUser.id,
-            name: sbUser.user_metadata?.full_name ?? sbUser.email?.split('@')[0] ?? 'Rider',
-            email: sbUser.email ?? '',
-            avatar: '🤙',
-            provider: sbUser.app_metadata?.provider === 'google' ? 'google' : 'email',
-            badges: [],
-          },
-        })
-      }
+    const hashMatch = window.location.hash.match(/token=([^&]+)/)
+    if (hashMatch) {
+      setToken(decodeURIComponent(hashMatch[1]))
+      history.replaceState(null, '', window.location.pathname)
     }
 
-    // Restore existing session on page load (handles OAuth redirect + returning users)
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) applySession(session.user)
-    })
+    if (!getToken()) {
+      // No real session. Clears any stale pre-migration mock user that was
+      // persisted to localStorage back when Supabase was never configured
+      // and every load silently auto-logged in as a fake local user.
+      if (useStore.getState().user) useStore.setState({ user: null, setupCompletedForUserId: null })
+      return
+    }
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
-        applySession(session.user)
+    dbGetCurrentSession().then(apiUser => {
+      if (!apiUser) {
+        useStore.setState({ user: null, setupCompletedForUserId: null })
+        return
       }
-      if (event === 'SIGNED_OUT') {
-        useStore.setState({ user: null })
-      }
+      useStore.setState({
+        user: {
+          id: apiUser.id,
+          name: apiUser.name,
+          email: apiUser.email,
+          avatar: apiUser.avatar,
+          username: apiUser.username,
+          provider: apiUser.provider === 'google' ? 'google' : 'email',
+          badges: apiUser.badges as BadgeType[],
+          ...(apiUser.isAdmin ? { isAdmin: true } : {}),
+        },
+        setupCompletedForUserId: apiUser.id,
+      })
+      loadUserData(apiUser.id).catch(() => {})
     })
-
-    return () => subscription.unsubscribe()
   }, [])
 
   // Start broadcasting location when logged in
@@ -460,9 +445,6 @@ export default function App() {
   useRealtimeRiders()
   useRealtimeMessages(activeConversationId)
 
-  if (!user) return <AuthScreen />
-  if (setupCompletedForUserId !== user.id) return <OnboardingScreen />
-
   const handleStartRide = (mode: RideMode, style: RideStyle = 'wind', dests: LaunchDest[] = []) => {
     setRideMode(mode)
     setRideStyle(style)
@@ -471,9 +453,12 @@ export default function App() {
     if (mode !== 'idle') setActiveTab('map')
   }
 
-  // Auto-launch a routed solo ride when Explore's "Ride Solo" stores destinations in localStorage
+  // Auto-launch a routed solo ride when Explore's "Ride Solo" stores destinations in localStorage.
+  // Must stay above the early returns below — every hook in this component has to run on every
+  // render regardless of auth/onboarding state, or React throws "rendered more hooks than
+  // during the previous render" the first time a render finally gets past those returns.
   useEffect(() => {
-    if (activeTab !== 'map') return
+    if (!user || activeTab !== 'map') return
     const raw = localStorage.getItem('mototrack-launch-route')
     if (!raw) return
     localStorage.removeItem('mototrack-launch-route')
@@ -483,12 +468,15 @@ export default function App() {
         handleStartRide('solo', 'routed', destinations.map((name, i) => ({ id: `rt-${i}`, name })))
       }
     } catch {}
-  }, [activeTab])
+  }, [user, activeTab])
+
+  if (!user) return <AuthScreen />
+  if (setupCompletedForUserId !== user.id) return <OnboardingScreen />
 
   return (
     <div className="flex flex-col h-screen h-dvh bg-bg-primary overflow-hidden">
       {/* Header */}
-      <header className="flex-shrink-0 bg-bg-primary/95 backdrop-blur-sm border-b border-white/5 px-4 pt-safe flex items-center justify-between h-14">
+      <header className="flex-shrink-0 bg-bg-primary/95 backdrop-blur-sm border-b border-white/5 px-4 pt-safe-2 flex items-center justify-between h-14">
         <div className="flex items-center gap-2">
           <span className="font-bold text-base tracking-tight"><span className="text-white">Moto</span><span className="text-accent">Track</span></span>
         </div>

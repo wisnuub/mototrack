@@ -1,39 +1,62 @@
 import { supabase } from './supabase'
+import { apiFetch, setToken, clearToken, getToken } from './api'
 import type { Bike, MaintenanceRecord, Conversation, ChatMessage, MusicTrack, BikeModification, ModCategory, GarageShareData, ActivityPost, ActivityType, RideSession, RideWaypoint } from '../types'
 
-// ─── Auth ─────────────────────────────────────────────────────
+// ─── Auth (self-hosted backend — see server/src/routes/auth.ts) ──
 
-export async function dbSignIn(email: string, password: string) {
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-  if (error) throw error
-  return data.user!
+export interface ApiUser {
+  id: string
+  email: string
+  name: string
+  avatar: string
+  username?: string
+  badges: string[]
+  isAdmin: boolean
+  provider: string
 }
 
-export async function dbSignUp(name: string, email: string, password: string) {
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: { data: { full_name: name } },
+export async function dbSignIn(email: string, password: string): Promise<ApiUser> {
+  const { token, user } = await apiFetch<{ token: string; user: ApiUser }>('/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
   })
-  if (error) throw error
-  return data.user!
+  setToken(token)
+  return user
 }
 
-export async function dbSignInWithGoogle() {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: { redirectTo: window.location.origin },
+export async function dbCheckUsernameAvailable(username: string): Promise<{ available: boolean; reason?: 'invalid' | 'taken' }> {
+  return apiFetch(`/auth/username-available?u=${encodeURIComponent(username)}`)
+}
+
+export async function dbSignUp(name: string, email: string, password: string, username: string): Promise<ApiUser> {
+  const { token, user } = await apiFetch<{ token: string; user: ApiUser }>('/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ name, email, password, username }),
   })
-  if (error) throw error
+  setToken(token)
+  return user
+}
+
+export async function dbSignInWithGoogle(): Promise<never> {
+  throw new Error('Google sign-in is not available yet')
 }
 
 export async function dbSignOut() {
-  await supabase.auth.signOut()
+  clearToken()
 }
 
-export async function dbGetSession() {
-  const { data } = await supabase.auth.getSession()
-  return data.session
+// Restores a session from a stored token on page load. Returns null if
+// there's no token or it's no longer valid (expired, or invalidated by
+// a token_version bump — e.g. the account was banned).
+export async function dbGetCurrentSession(): Promise<ApiUser | null> {
+  if (!getToken()) return null
+  try {
+    const { user } = await apiFetch<{ user: ApiUser }>('/auth/session')
+    return user
+  } catch {
+    clearToken()
+    return null
+  }
 }
 
 export async function dbGetProfile(userId: string) {
@@ -47,25 +70,24 @@ export async function dbGetProfilesByIds(ids: string[]): Promise<{ id: string; n
   return data ?? []
 }
 
-export async function dbUpdateProfile(userId: string, name: string, avatar: string, location?: string) {
-  await supabase.from('profiles').upsert({ id: userId, name, avatar, location })
+export async function dbUpdateProfile(_userId: string, name: string, avatar: string, location?: string) {
+  await apiFetch('/profile', { method: 'PATCH', body: JSON.stringify({ name, avatar, location }) })
 }
 
-export async function dbSetUsername(userId: string, username: string): Promise<{ error: string | null }> {
-  const { error } = await supabase.from('profiles').update({ username: username.toLowerCase().replace(/[^a-z0-9_]/g, '') }).eq('id', userId)
-  if (error?.code === '23505') return { error: 'Username already taken' }
-  return { error: error ? error.message : null }
+export async function dbSetUsername(_userId: string, username: string): Promise<{ error: string | null }> {
+  try {
+    return await apiFetch<{ error: string | null }>('/profile/username', {
+      method: 'PATCH',
+      body: JSON.stringify({ username }),
+    })
+  } catch (e: any) {
+    return { error: e?.message ?? 'Failed to save username' }
+  }
 }
 
 export async function dbFindUsersByUsername(query: string): Promise<{ id: string; name: string; avatar: string; username: string }[]> {
   if (!query.trim()) return []
-  const { data } = await supabase
-    .from('profiles')
-    .select('id, name, avatar, username')
-    .ilike('username', `%${query.trim()}%`)
-    .not('username', 'is', null)
-    .limit(10)
-  return data ?? []
+  return apiFetch(`/profile/search?q=${encodeURIComponent(query.trim())}`)
 }
 
 export async function dbUploadAvatar(userId: string, file: File): Promise<string> {
@@ -82,7 +104,7 @@ export async function dbUploadAvatar(userId: string, file: File): Promise<string
 // ─── Rider location ───────────────────────────────────────────
 
 export async function dbUpsertRider(userId: string, riderId: string, name: string, avatar: string, color: string) {
-  await supabase.from('riders').upsert({
+  const { error } = await supabase.from('riders').upsert({
     id: riderId,
     user_id: userId,
     name,
@@ -91,18 +113,21 @@ export async function dbUpsertRider(userId: string, riderId: string, name: strin
     status: 'riding',
     updated_at: new Date().toISOString(),
   })
+  if (error) throw error
 }
 
 export async function dbUpdateLocation(riderId: string, lat: number, lng: number, speed: number, heading: number) {
-  await supabase.from('riders').update({
+  const { error } = await supabase.from('riders').update({
     lat, lng, speed, heading,
     status: speed > 2 ? 'riding' : 'stopped',
     updated_at: new Date().toISOString(),
   }).eq('id', riderId)
+  if (error) throw error
 }
 
 export async function dbSetRiderOffline(riderId: string) {
-  await supabase.from('riders').update({ status: 'offline', speed: 0 }).eq('id', riderId)
+  const { error } = await supabase.from('riders').update({ status: 'offline', speed: 0 }).eq('id', riderId)
+  if (error) throw error
 }
 
 export async function dbGetAllRiders() {
@@ -174,7 +199,8 @@ export async function dbInsertBike(userId: string, bike: Omit<Bike, 'id'>): Prom
 }
 
 export async function dbUpdateOdometer(bikeId: string, km: number) {
-  await supabase.from('bikes').update({ odometer: km }).eq('id', bikeId)
+  const { error } = await supabase.from('bikes').update({ odometer: km }).eq('id', bikeId)
+  if (error) throw error
 }
 
 function dbRowToBike(row: any): Bike {
@@ -393,11 +419,12 @@ export async function dbCreateConversation(
 }
 
 export async function dbMarkRead(conversationId: string, userId: string) {
-  await supabase
+  const { error } = await supabase
     .from('conversation_participants')
     .update({ unread_count: 0, last_read_at: new Date().toISOString() })
     .eq('conversation_id', conversationId)
     .eq('user_id', userId)
+  if (error) throw error
 }
 
 export async function dbToggleReaction(messageId: string, userId: string, emoji: string) {
@@ -637,7 +664,8 @@ export async function dbReviewBadgeApplication(
 }
 
 export async function dbBanUser(userId: string): Promise<void> {
-  await supabase.from('profiles').update({ is_banned: true }).eq('id', userId)
+  const { error } = await supabase.from('profiles').update({ is_banned: true }).eq('id', userId)
+  if (error) throw error
 }
 
 export async function dbGetAdminProfile(userId: string): Promise<{ isAdmin: boolean; badges: string[] }> {

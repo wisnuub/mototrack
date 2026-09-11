@@ -36,7 +36,7 @@ interface AppState {
   isAuthLoading: boolean
   signIn: (email: string, password: string) => Promise<void>
   signInWithGoogle: () => Promise<void>
-  signUp: (name: string, email: string, password: string) => Promise<void>
+  signUp: (name: string, email: string, password: string, username: string) => Promise<void>
   signOut: () => void
   loadUserData: (userId: string) => Promise<void>
   startLocationBroadcast: () => void
@@ -186,31 +186,21 @@ export const useStore = create<AppState>()(
       signIn: async (email, password) => {
         set({ isAuthLoading: true })
         try {
-          if (isSupabaseReady) {
-            const sbUser = await dbSignIn(email, password)
-            const profile = await dbGetProfile(sbUser.id)
-            const user: AuthUser = {
-              id: sbUser.id,
-              name: profile?.name ?? email.split('@')[0],
-              email: sbUser.email!,
-              avatar: profile?.avatar ?? '🤙',
-              username: profile?.username ?? undefined,
-              provider: 'email',
-            }
-            set({ user, isAuthLoading: false })
-            await get().loadUserData(sbUser.id)
-          } else {
-            // Mock fallback (no Supabase configured)
-            await new Promise(r => setTimeout(r, 800))
-            set({
-              user: {
-                id: 'rider-1',
-                name: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-                email, avatar: '🤙', provider: 'email',
-              },
-              isAuthLoading: false,
-            })
+          const apiUser = await dbSignIn(email, password)
+          const user: AuthUser = {
+            id: apiUser.id,
+            name: apiUser.name,
+            email: apiUser.email,
+            avatar: apiUser.avatar,
+            username: apiUser.username,
+            provider: 'email',
+            badges: apiUser.badges as BadgeType[],
+            ...(apiUser.isAdmin ? { isAdmin: true } : {}),
           }
+          // Reaching the sign-in form (rather than session restore) implies
+          // a returning user who has already completed onboarding.
+          set({ user, isAuthLoading: false, setupCompletedForUserId: apiUser.id })
+          await get().loadUserData(apiUser.id)
         } catch (e) {
           set({ isAuthLoading: false })
           throw e
@@ -220,39 +210,24 @@ export const useStore = create<AppState>()(
       signInWithGoogle: async () => {
         set({ isAuthLoading: true })
         try {
-          if (isSupabaseReady) {
-            await dbSignInWithGoogle()
-            // Page redirects to Supabase OAuth — session handled in App.tsx on return
-            set({ isAuthLoading: false })
-          } else {
-            await new Promise(r => setTimeout(r, 1000))
-            set({
-              user: { id: 'rider-1', name: 'Rider', email: 'rider@gmail.com', avatar: '🤙', provider: 'google' },
-              isAuthLoading: false,
-            })
-          }
+          await dbSignInWithGoogle()
         } catch (e) {
           set({ isAuthLoading: false })
           throw e
         }
       },
 
-      signUp: async (name, email, password) => {
+      signUp: async (name, email, password, username) => {
         set({ isAuthLoading: true })
         try {
-          if (isSupabaseReady) {
-            const sbUser = await dbSignUp(name, email, password)
-            set({
-              user: { id: sbUser.id, name, email: sbUser.email!, avatar: '🤙', provider: 'email' },
-              isAuthLoading: false,
-            })
-          } else {
-            await new Promise(r => setTimeout(r, 1000))
-            set({
-              user: { id: 'rider-1', name, email, avatar: '🤙', provider: 'email' },
-              isAuthLoading: false,
-            })
-          }
+          const apiUser = await dbSignUp(name, email, password, username)
+          set({
+            user: {
+              id: apiUser.id, name: apiUser.name, email: apiUser.email, avatar: apiUser.avatar,
+              username: apiUser.username, provider: 'email', badges: apiUser.badges as BadgeType[],
+            },
+            isAuthLoading: false,
+          })
         } catch (e) {
           set({ isAuthLoading: false })
           throw e
@@ -261,11 +236,11 @@ export const useStore = create<AppState>()(
 
       signOut: async () => {
         if (locationInterval) { clearInterval(locationInterval); locationInterval = null }
-        if (isSupabaseReady) {
-          const user = get().user
-          if (user) await dbSetRiderOffline(`rider-${user.id.slice(0, 8)}`)
-          await dbSignOut()
+        const user = get().user
+        if (user && isSupabaseReady) {
+          await dbSetRiderOffline(`rider-${user.id.slice(0, 8)}`).catch(e => console.error('dbSetRiderOffline failed', e))
         }
+        await dbSignOut()
         set({
           user: null,
           bikes: isSupabaseReady ? [] : MOCK_BIKES,
@@ -287,9 +262,9 @@ export const useStore = create<AppState>()(
         if (!user) return
         // Mark setup complete immediately so the user is never stuck
         set(state => ({ user: { ...state.user!, name, avatar, location }, setupCompletedForUserId: user.id }))
-        // Background Supabase sync — failures are non-blocking
+        // Background sync — failures are non-blocking
         try {
-          if (isSupabaseReady) await dbUpdateProfile(user.id, name, avatar, location)
+          await dbUpdateProfile(user.id, name, avatar, location)
           if (firstBike) await get().addBike(firstBike)
           await get().loadUserData(user.id)
         } catch (e) {
@@ -511,7 +486,10 @@ export const useStore = create<AppState>()(
 
       removeMod: async (id) => {
         set(state => ({ mods: state.mods.filter(m => m.id !== id) }))
-        if (isSupabaseReady) dbDeleteModification(id).catch(() => {})
+        if (isSupabaseReady) dbDeleteModification(id).catch(e => {
+          console.error('dbDeleteModification failed', e)
+          get().showToast('Failed to delete — check your connection')
+        })
       },
 
       // Activity Posts
@@ -541,7 +519,10 @@ export const useStore = create<AppState>()(
 
       deleteActivityPost: async (id) => {
         set(state => ({ activityPosts: state.activityPosts.filter(p => p.id !== id) }))
-        if (isSupabaseReady) dbDeleteActivityPost(id).catch(() => {})
+        if (isSupabaseReady) dbDeleteActivityPost(id).catch(e => {
+          console.error('dbDeleteActivityPost failed', e)
+          get().showToast('Failed to delete — check your connection')
+        })
       },
 
       togglePostLike: (postId) => {
@@ -557,7 +538,7 @@ export const useStore = create<AppState>()(
             }
           }),
         }))
-        if (isSupabaseReady) dbTogglePostLike(postId, userId).catch(() => {})
+        if (isSupabaseReady) dbTogglePostLike(postId, userId).catch(e => console.error('dbTogglePostLike failed', e))
       },
 
       // Ride Sessions
@@ -600,7 +581,10 @@ export const useStore = create<AppState>()(
         }))
         const userId = get().user?.id
         if (isSupabaseReady && userId) {
-          dbInsertRideSession(userId, finished).catch(() => {})
+          dbInsertRideSession(userId, finished).catch(e => {
+            console.error('dbInsertRideSession failed', e)
+            get().showToast('Ride saved locally, but failed to sync — check your connection')
+          })
         }
       },
 
@@ -631,7 +615,10 @@ export const useStore = create<AppState>()(
       },
 
       updateOdometer: async (bikeId, km) => {
-        if (isSupabaseReady) dbUpdateOdometer(bikeId, km).catch(() => {})
+        if (isSupabaseReady) dbUpdateOdometer(bikeId, km).catch(e => {
+          console.error('dbUpdateOdometer failed', e)
+          get().showToast('Failed to save odometer — check your connection')
+        })
         set(state => ({
           bikes: state.bikes.map(b => b.id === bikeId ? { ...b, odometer: km } : b)
         }))
@@ -648,7 +635,7 @@ export const useStore = create<AppState>()(
           navigator.geolocation.getCurrentPosition(pos => {
             const { latitude: lat, longitude: lng, speed, heading } = pos.coords
             const speedKmh = Math.round((speed ?? 0) * 3.6)
-            dbUpdateLocation(riderId, lat, lng, speedKmh, heading ?? 0).catch(() => {})
+            dbUpdateLocation(riderId, lat, lng, speedKmh, heading ?? 0).catch(e => console.error('dbUpdateLocation failed', e))
             get().updateRiderPosition(riderId, lat, lng, speedKmh)
             if (get().activeRideSession) {
               get().recordRideWaypoint(lat, lng, speedKmh, heading ?? 0)
@@ -661,7 +648,7 @@ export const useStore = create<AppState>()(
         if (locationInterval) { clearInterval(locationInterval); locationInterval = null }
         const user = get().user
         if (user && isSupabaseReady) {
-          dbSetRiderOffline(`rider-${user.id.slice(0, 8)}`).catch(() => {})
+          dbSetRiderOffline(`rider-${user.id.slice(0, 8)}`).catch(e => console.error('dbSetRiderOffline failed', e))
         }
       },
 
@@ -859,12 +846,12 @@ export const useStore = create<AppState>()(
         }))
         if (isSupabaseReady) {
           const userId = get().user?.id
-          if (userId) dbMarkRead(convId, userId).catch(() => {})
+          if (userId) dbMarkRead(convId, userId).catch(e => console.error('dbMarkRead failed', e))
         }
       },
 
       addReaction: (messageId, emoji, userId) => {
-        if (isSupabaseReady) dbToggleReaction(messageId, userId, emoji).catch(() => {})
+        if (isSupabaseReady) dbToggleReaction(messageId, userId, emoji).catch(e => console.error('dbToggleReaction failed', e))
         set(state => ({
           messages: state.messages.map(m => {
             if (m.id !== messageId) return m

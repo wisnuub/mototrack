@@ -23,6 +23,36 @@ export function isPlacesReady() {
   return hasKey
 }
 
+export interface LocationSuggestion {
+  placeId: string
+  description: string
+}
+
+export async function fetchLocationSuggestions(query: string): Promise<LocationSuggestion[]> {
+  if (!hasKey || query.trim().length < 2) return []
+  try {
+    const res = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': KEY,
+      },
+      body: JSON.stringify({
+        input: query,
+        includedPrimaryTypes: ['locality', 'administrative_area_level_1', 'administrative_area_level_2', 'country'],
+      }),
+    })
+    if (!res.ok) return []
+    const data = await res.json()
+    return (data.suggestions ?? [])
+      .map((s: any) => s.placePrediction)
+      .filter(Boolean)
+      .map((p: any): LocationSuggestion => ({ placeId: p.placeId, description: p.text?.text ?? '' }))
+  } catch {
+    return []
+  }
+}
+
 export async function fetchPlaceDetails(
   name: string,
   lat: number,

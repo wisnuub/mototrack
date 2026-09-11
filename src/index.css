@@ -19,9 +19,20 @@ html, body, #root {
   background: #0c0d13;
 }
 
-/* Safe area support for iPhone notch/home bar */
+/* Safe area support for iPhone notch/home bar.
+   These are plain CSS classes declared after @tailwind utilities, so they
+   always win the cascade over a Tailwind pt-*/py-* class on the same
+   element (equal specificity, later source order) — combining e.g.
+   `pt-safe pt-4` does NOT add the two paddings, it silently drops pt-4.
+   Use the pt-safe-N variants below wherever a minimum fallback padding is
+   needed on devices with no safe-area inset (i.e. almost everything but
+   notched iPhones). */
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+.pt-safe-2 { padding-top: calc(env(safe-area-inset-top) + 0.5rem); }
+.pt-safe-3 { padding-top: calc(env(safe-area-inset-top) + 0.75rem); }
+.pt-safe-4 { padding-top: calc(env(safe-area-inset-top) + 1rem); }
+.top-safe { top: env(safe-area-inset-top); }
 
 /* Hide scrollbars but allow scrolling */
 .no-scrollbar::-webkit-scrollbar { display: none; }

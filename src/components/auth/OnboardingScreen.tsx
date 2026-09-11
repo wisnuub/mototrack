@@ -3,6 +3,7 @@ import Cropper from 'react-easy-crop'
 import { useStore } from '../../store/useStore'
 import { dbUploadAvatar } from '../../lib/db'
 import { isSupabaseReady } from '../../lib/supabase'
+import { fetchLocationSuggestions, type LocationSuggestion } from '../../lib/places'
 import { BIKE_BRANDS } from '../../data/bikeData'
 import type { ModelInfo } from '../../data/bikeData'
 import type { Bike, BikeType } from '../../types'
@@ -73,7 +74,7 @@ function ImageCropper({ imageSrc, onDone, onCancel }: {
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">
-      <div className="flex items-center justify-between px-4 pt-safe py-3 bg-black/80">
+      <div className="flex items-center justify-between px-4 pt-safe-3 pb-3 bg-black/80">
         <button onClick={onCancel} className="text-gray-400 text-sm">Cancel</button>
         <p className="text-white text-sm font-semibold">Crop Photo</p>
         <button onClick={handleApply} disabled={applying}
@@ -240,9 +241,9 @@ function ModelYearStep({
 
         {/* Dropdown results */}
         {showDropdown && (filtered.detailed.length > 0 || filtered.catalog.length > 0) && (
-          <div className="bg-bg-card border border-white/10 rounded-2xl overflow-hidden mb-4">
+          <div className="bg-bg-card border border-white/10 rounded-2xl overflow-y-auto max-h-72 mb-4">
             {/* Detailed models — show first (have specs) */}
-            {filtered.detailed.slice(0, 8).map((m, i) => (
+            {filtered.detailed.map((m, i) => (
               <button
                 key={`d-${i}`}
                 onClick={() => onSelectModel(m)}
@@ -253,7 +254,7 @@ function ModelYearStep({
               </button>
             ))}
             {/* Catalog-only names */}
-            {filtered.catalog.slice(0, 10).map((name, i) => (
+            {filtered.catalog.map((name, i) => (
               <button
                 key={`c-${i}`}
                 onClick={() => {
@@ -265,11 +266,6 @@ function ModelYearStep({
                 <span className="text-gray-600 text-xs">Select year manually</span>
               </button>
             ))}
-            {(filtered.detailed.length + filtered.catalog.length) > 18 && (
-              <div className="px-5 py-2 text-gray-600 text-xs text-center">
-                +{filtered.detailed.length + filtered.catalog.length - 18} more — keep typing
-              </div>
-            )}
           </div>
         )}
 
@@ -345,6 +341,58 @@ function ModelYearStep({
           Not listed? Tell me about your bike!
         </a>
       </div>
+    </div>
+  )
+}
+
+// ── Location autocomplete ────────────────────────────────────────────────────
+
+function LocationAutocomplete({ value, onChange, onNext }: {
+  value: string
+  onChange: (v: string) => void
+  onNext: () => void
+}) {
+  const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([])
+  const [showDropdown, setShowDropdown] = useState(false)
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (value.trim().length < 2) { setSuggestions([]); return }
+    setLoading(true)
+    const t = setTimeout(() => {
+      fetchLocationSuggestions(value).then(res => { setSuggestions(res); setLoading(false) })
+    }, 300)
+    return () => clearTimeout(t)
+  }, [value])
+
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        value={value}
+        onChange={e => { onChange(e.target.value); setShowDropdown(true) }}
+        onFocus={() => setShowDropdown(true)}
+        onKeyDown={e => e.key === 'Enter' && onNext()}
+        className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-4 text-white placeholder-gray-600 focus:outline-none focus:border-accent text-lg text-center font-semibold mb-4"
+        placeholder="Bali, Indonesia"
+        autoFocus
+      />
+      {showDropdown && value.trim().length >= 2 && (loading || suggestions.length > 0) && (
+        <div className="absolute left-0 right-0 top-[62px] bg-bg-card border border-white/10 rounded-2xl overflow-hidden z-10">
+          {loading ? (
+            <div className="px-5 py-3 text-gray-500 text-sm text-center">Searching…</div>
+          ) : suggestions.map(s => (
+            <button
+              key={s.placeId}
+              onClick={() => { onChange(s.description); setShowDropdown(false) }}
+              className="w-full flex items-center gap-2 px-5 py-3 hover:bg-white/5 active:bg-white/10 transition-colors border-b border-white/5 last:border-0 text-left"
+            >
+              <span className="text-gray-500">📍</span>
+              <span className="text-white text-sm">{s.description}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -573,15 +621,7 @@ export default function OnboardingScreen() {
             </div>
 
             <div className="w-full max-w-xs">
-              <input
-                type="text"
-                value={location}
-                onChange={e => setLocation(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && next()}
-                className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-4 text-white placeholder-gray-600 focus:outline-none focus:border-accent text-lg text-center font-semibold mb-4"
-                placeholder="Bali, Indonesia"
-                autoFocus
-              />
+              <LocationAutocomplete value={location} onChange={setLocation} onNext={next} />
               <ContinueBtn onClick={next} label="Continue" />
               <button onClick={next} className="w-full text-gray-600 text-sm py-3 mt-2 hover:text-gray-400 transition-colors">
                 Skip for now
