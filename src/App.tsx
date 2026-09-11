@@ -370,6 +370,8 @@ export default function App() {
   const loadUserData = useStore(s => s.loadUserData)
   const startLocationBroadcast = useStore(s => s.startLocationBroadcast)
   const stopLocationBroadcast = useStore(s => s.stopLocationBroadcast)
+  const startRideSession = useStore(s => s.startRideSession)
+  const stopRideSession = useStore(s => s.stopRideSession)
   const activeConversationId = useStore(s => s.activeConversationId)
   const setupCompletedForUserId = useStore(s => s.setupCompletedForUserId)
   const [rideMode, setRideMode] = useState<RideMode>('idle')
@@ -437,8 +439,8 @@ export default function App() {
 
   // Start broadcasting location when logged in
   useEffect(() => {
-    if (user && isSupabaseReady) startLocationBroadcast()
-    return () => { if (isSupabaseReady) stopLocationBroadcast() }
+    if (user) startLocationBroadcast()
+    return () => stopLocationBroadcast()
   }, [user?.id])
 
   // Real-time hooks
@@ -450,7 +452,17 @@ export default function App() {
     setRideStyle(style)
     setRideDestinations(dests)
     setShowLauncher(false)
-    if (mode !== 'idle') setActiveTab('map')
+    if (mode !== 'idle') {
+      setActiveTab('map')
+      if (!useStore.getState().activeRideSession) startRideSession()
+    }
+  }
+
+  const handleEndRide = () => {
+    if (useStore.getState().activeRideSession) stopRideSession()
+    setRideMode('idle')
+    setRideStyle('wind')
+    setRideDestinations([])
   }
 
   // Auto-launch a routed solo ride when Explore's "Ride Solo" stores destinations in localStorage.
@@ -483,7 +495,7 @@ export default function App() {
 
         <div className="flex items-center gap-2">
           {rideMode !== 'idle' ? (
-            <ActiveRideBadge mode={rideMode} onEnd={() => setRideMode('idle')} />
+            <ActiveRideBadge mode={rideMode} onEnd={handleEndRide} />
           ) : activeTab !== 'map' ? (
             <button
               onClick={() => setShowLauncher(true)}
@@ -506,7 +518,7 @@ export default function App() {
 
       {/* Content */}
       <main className="flex-1 overflow-hidden relative">
-        {activeTab === 'map'     && <RideMap rideMode={rideMode} rideStyle={rideStyle} userDestinations={rideDestinations.map(d => d.name)} onStartRide={() => setShowLauncher(true)} onPauseRide={() => setRideMode('paused')} onResumeRide={() => setRideMode('solo')} onEndRide={() => { setRideMode('idle'); setRideStyle('wind'); setRideDestinations([]) }} />}
+        {activeTab === 'map'     && <RideMap rideMode={rideMode} rideStyle={rideStyle} userDestinations={rideDestinations.map(d => d.name)} onStartRide={() => setShowLauncher(true)} onPauseRide={() => setRideMode('paused')} onResumeRide={() => setRideMode('solo')} onEndRide={handleEndRide} />}
         {activeTab === 'chat'    && <div className="h-full overflow-hidden"><ChatPanel /></div>}
         {activeTab === 'explore' && <div className="h-full overflow-hidden"><ExplorePanel /></div>}
         {activeTab === 'garage'  && <div className="h-full overflow-hidden"><GaragePanel /></div>}

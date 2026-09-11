@@ -7,6 +7,13 @@ import {
   MOCK_INSTAGRAM_ACCOUNTS, MOCK_INSTAGRAM_POSTS,
 } from '../data/mockData'
 import { isSupabaseReady } from '../lib/supabase'
+import { haversineMeters } from '../lib/geo'
+
+// GPS quality gates for ride tracking.
+const MAX_FIX_ACCURACY_M = 50   // discard fixes vaguer than this
+const MIN_MOVE_M = 5            // below this, treat as stationary jitter
+const MAX_PLAUSIBLE_KMH = 300   // above this, treat as a GPS re-lock teleport
+
 import {
   dbSignIn, dbSignUp, dbSignInWithGoogle, dbSignOut, dbGetProfile, dbUpdateProfile,
   dbGetBikes, dbInsertBike, dbGetMaintenance, dbInsertMaintenance, dbUpdateOdometer,
@@ -87,7 +94,7 @@ interface AppState {
   activeRideSession: RideSession | null
   startRideSession: () => void
   stopRideSession: () => void
-  recordRideWaypoint: (lat: number, lng: number, speed: number, heading: number, leanAngle?: number) => void
+  recordRideWaypoint: (lat: number, lng: number, speed: number, heading: number, leanAngle?: number, accuracy?: number) => void
 
   // Explore
   tripTemplates: TripTemplate[]
@@ -588,26 +595,37 @@ export const useStore = create<AppState>()(
         }
       },
 
-      recordRideWaypoint: (lat, lng, speed, heading, leanAngle) => {
+      recordRideWaypoint: (lat, lng, speed, heading, leanAngle, accuracy) => {
+        // A stationary phone still reports jittering fixes. Without these
+        // gates a parked bike accumulates kilometres and an inflated top speed.
+        if (accuracy !== undefined && accuracy > MAX_FIX_ACCURACY_M) return
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+
         set(state => {
           const session = state.activeRideSession
           if (!session) return state
+
           const lastWp = session.route[session.route.length - 1]
           let addedKm = 0
+
           if (lastWp) {
-            const R = 6371
-            const dLat = (lat - lastWp.lat) * Math.PI / 180
-            const dLng = (lng - lastWp.lng) * Math.PI / 180
-            const a = Math.sin(dLat / 2) ** 2 + Math.cos(lastWp.lat * Math.PI / 180) * Math.cos(lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2
-            addedKm = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+            const movedM = haversineMeters([lastWp.lat, lastWp.lng], [lat, lng])
+            if (movedM < MIN_MOVE_M) return state
+
+            const elapsedH = (Date.now() - lastWp.timestamp) / 3_600_000
+            // Reject teleports from a GPS re-lock rather than folding them in.
+            if (elapsedH > 0 && movedM / 1000 / elapsedH > MAX_PLAUSIBLE_KMH) return state
+
+            addedKm = movedM / 1000
           }
+
           const waypoint: RideWaypoint = { lat, lng, timestamp: Date.now(), speed, heading }
           return {
             activeRideSession: {
               ...session,
               route: [...session.route, waypoint],
               distanceKm: session.distanceKm + addedKm,
-              maxSpeedKmh: Math.max(session.maxSpeedKmh, speed),
+              maxSpeedKmh: speed <= MAX_PLAUSIBLE_KMH ? Math.max(session.maxSpeedKmh, speed) : session.maxSpeedKmh,
               maxLeanAngle: leanAngle !== undefined ? Math.max(session.maxLeanAngle ?? 0, Math.abs(leanAngle)) : session.maxLeanAngle,
             },
           }
@@ -624,8 +642,10 @@ export const useStore = create<AppState>()(
         }))
       },
 
+      // Recording a ride is local work, so it runs whether or not the realtime
+      // backend is reachable; only the broadcast half is gated on it.
       startLocationBroadcast: () => {
-        if (!isSupabaseReady || locationInterval) return
+        if (locationInterval) return
         const user = get().user
         if (!user) return
         const riderId = `rider-${user.id.slice(0, 8)}`
@@ -633,12 +653,16 @@ export const useStore = create<AppState>()(
         locationInterval = setInterval(() => {
           if (!navigator.geolocation) return
           navigator.geolocation.getCurrentPosition(pos => {
-            const { latitude: lat, longitude: lng, speed, heading } = pos.coords
+            const { latitude: lat, longitude: lng, speed, heading, accuracy } = pos.coords
             const speedKmh = Math.round((speed ?? 0) * 3.6)
-            dbUpdateLocation(riderId, lat, lng, speedKmh, heading ?? 0).catch(e => console.error('dbUpdateLocation failed', e))
+
+            if (isSupabaseReady) {
+              dbUpdateLocation(riderId, lat, lng, speedKmh, heading ?? 0).catch(e => console.error('dbUpdateLocation failed', e))
+            }
             get().updateRiderPosition(riderId, lat, lng, speedKmh)
+
             if (get().activeRideSession) {
-              get().recordRideWaypoint(lat, lng, speedKmh, heading ?? 0)
+              get().recordRideWaypoint(lat, lng, speedKmh, heading ?? 0, undefined, accuracy)
             }
           }, undefined, { enableHighAccuracy: true, maximumAge: 3000 })
         }, 4000)

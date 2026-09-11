@@ -21,7 +21,7 @@ html, body, #root {
 
 /* Safe area support for iPhone notch/home bar.
    These are plain CSS classes declared after @tailwind utilities, so they
-   always win the cascade over a Tailwind pt-*/py-* class on the same
+   always win the cascade over a Tailwind padding class on the same
    element (equal specificity, later source order) — combining e.g.
    `pt-safe pt-4` does NOT add the two paddings, it silently drops pt-4.
    Use the pt-safe-N variants below wherever a minimum fallback padding is
@@ -44,8 +44,10 @@ html, body, #root {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif !important;
 }
 
-/* Dark Leaflet tiles via CSS filter */
-.leaflet-tile-pane {
+/* Darkens light raster tiles. Opt-in per TileLayer: Mapbox navigation-night
+   is already dark, and inverting it produced the washed-out map this only
+   ever looked right on the Carto voyager fallback. */
+.tile-invert {
   filter: invert(100%) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.8);
 }
 

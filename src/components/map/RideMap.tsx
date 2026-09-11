@@ -1,15 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { Flame, Navigation2, Users } from 'lucide-react'
 import { useStore } from '../../store/useStore'
+import IconButton from '../ui/IconButton'
 import { isSupabaseReady } from '../../lib/supabase'
 import { useRideSimulation } from '../../hooks/useRideSimulation'
 import { INDONESIA_CENTER, KINTAMANI_ROUTE } from '../../data/mockData'
 import { planRoute } from '../../lib/routing'
 import type { NavStep } from '../../lib/routing'
 import { detectTolls, formatTollSummary } from '../../lib/tolls'
+import { cumulativeDistances, snapToRoute, bearingDeg, smoothBearing } from '../../lib/geo'
+import { buildHeatCells, heatColor } from '../../lib/heatmap'
 import type { Rider } from '../../types'
+
+// Perpendicular distance from the planned route past which we consider the
+// rider to have left it.
+const OFF_ROUTE_M = 60
 
 type RideMode = 'idle' | 'solo' | 'group' | 'paused'
 
@@ -706,6 +714,8 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
   onEndRide?: () => void
 }) {
   const riders = useStore(s => s.riders)
+  const rideSessions = useStore(s => s.rideSessions)
+  const activeRideSession = useStore(s => s.activeRideSession)
   const groups = useStore(s => s.groups)
   const activeGroupId = useStore(s => s.activeGroupId)
   const isTracking = useStore(s => s.isTracking)
@@ -721,8 +731,8 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
   const [lapCount, setLapCount] = useState(0)
   const [showShareCard, setShowShareCard] = useState(false)
   const [pendingEnd, setPendingEnd] = useState(false)
-  const [traveledSplitIdx, setTraveledSplitIdx] = useState(1)
   const [forceCenterTick, setForceCenterTick] = useState(0)
+  const [showHeatmap, setShowHeatmap] = useState(false)
   const mapFollowingRef = useRef(false)  // shared between RecenterMap + FitBounds
   const [stops, setStops] = useState<RideStop[]>(DEMO_STOPS)
   const [arrivalNotif, setArrivalNotif] = useState<string | null>(null)
@@ -868,10 +878,14 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
   // Prefer real GPS, fall back to rider position from store, then Indonesia-wide center
   const center: [number, number] = realPosition ?? (me ? [me.position.lat, me.position.lng] : INDONESIA_CENTER)
 
-  const distanceTraveled = 14.2 // km simulated
-  const avgSpeed = 58 // km/h simulated
-  const maxSpeed = 82 // km/h simulated
-  const distRemaining = 53.8
+  // Real ride figures, accumulated by the store from gated GPS fixes.
+  const distanceTraveled = Number((activeRideSession?.distanceKm ?? 0).toFixed(1))
+  const maxSpeed = Math.round(activeRideSession?.maxSpeedKmh ?? 0)
+  // Overall average including stops, which is what a trip computer shows.
+  const avgSpeed = elapsed > 0 && distanceTraveled > 0
+    ? Math.round(distanceTraveled / (elapsed / 3600))
+    : 0
+  const liveSpeed = Math.round(me?.speed ?? 0)
 
   // Timer: ticks only during active riding — pauses when rideMode is paused, idle, or share card is open
   useEffect(() => {
@@ -986,13 +1000,40 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
       ? navRoute
       : (activeGroup?.route ?? KINTAMANI_ROUTE).map(p => [p.lat, p.lng] as [number, number])
 
-  // Remaining distance for the live stats bar
-  const navDistanceRemaining =
-    rideStyle === 'routed' && navSteps.length > 0
+  const riderPositions = riders.filter(r => r.position).map(r => [r.position.lat, r.position.lng] as [number, number])
+
+  // ── Route progress, derived from where the rider actually is ──────────────
+  const routeCumulative = useMemo(() => cumulativeDistances(routePositions), [routePositions])
+  const routeSnap = useMemo(
+    () => (realPosition && routePositions.length > 1
+      ? snapToRoute(realPosition, routePositions, routeCumulative)
+      : null),
+    [realPosition, routePositions, routeCumulative],
+  )
+  const traveledSplitIdx = routeSnap ? Math.max(1, routeSnap.index + 1) : 1
+  const isOffRoute = routeSnap !== null && routeSnap.offsetMeters > OFF_ROUTE_M
+
+  // Distance still to cover, measured along the route from the snapped point.
+  const routeRemainingM = routeSnap && routeCumulative.length > 0
+    ? Math.max(0, routeCumulative[routeCumulative.length - 1] - routeSnap.alongMeters)
+    : null
+
+  // Prefer the snapped figure; fall back to summing un-driven nav steps before
+  // the first GPS fix lands.
+  const navDistanceRemaining = routeRemainingM !== null
+    ? routeRemainingM
+    : rideStyle === 'routed' && navSteps.length > 0
       ? navSteps.slice(currentStepIdx).reduce((sum, s) => sum + s.distance, 0)
       : null
 
-  const riderPositions = riders.filter(r => r.position).map(r => [r.position.lat, r.position.lng] as [number, number])
+  // ── Heatmap: where rides have actually gone ───────────────────────────────
+  const heatCells = useMemo(() => {
+    if (!showHeatmap) return []
+    const tracks = rideSessions
+      .filter(s => s.route.length > 1)
+      .map(s => s.route.map(w => [w.lat, w.lng] as [number, number]))
+    return buildHeatCells(tracks)
+  }, [showHeatmap, rideSessions])
 
   return (
     <div className="relative h-full flex flex-col">
@@ -1016,30 +1057,38 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
             <TileLayer
               url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
               attribution='&copy; <a href="https://carto.com/">CARTO</a>'
+              className="tile-invert"
               maxZoom={19}
             />
           )}
 
-          {/* Route polylines — Google Maps style: blue route */}
+          {/* Popularity heatmap — drawn under everything else */}
+          {heatCells.map(cell => (
+            <Circle
+              key={`heat-${cell.lat}-${cell.lng}`}
+              center={[cell.lat, cell.lng]}
+              radius={260}
+              pathOptions={{
+                stroke: false,
+                fillColor: heatColor(cell.intensity),
+                fillOpacity: 0.14 + cell.intensity * 0.38,
+              }}
+            />
+          ))}
+
+          {/* Route polylines — remaining route bright, travelled route dimmed */}
           {rideMode !== 'idle' && routePositions.length > 1 && (() => {
-            const ROUTE_DURATION_S = 1800
-            const progress = Math.min(elapsed / ROUTE_DURATION_S, 1)
-            const splitIdx = Math.max(1, Math.min(Math.floor(progress * routePositions.length), routePositions.length - 1))
-            if (splitIdx !== traveledSplitIdx) setTraveledSplitIdx(splitIdx)
-            const pastRoute = routePositions.slice(0, splitIdx + 1)
-            const futureRoute = routePositions.slice(splitIdx)
+            const pastRoute = routePositions.slice(0, traveledSplitIdx + 1)
+            const futureRoute = routePositions.slice(traveledSplitIdx)
             return (
               <>
-                {/* Future route — Google blue */}
                 {futureRoute.length > 1 && <>
-                  <Polyline positions={futureRoute} pathOptions={{ color: '#1558d6', weight: 9, opacity: 0.95 }} />
-                  <Polyline positions={futureRoute} pathOptions={{ color: '#4285F4', weight: 6, opacity: 1 }} />
+                  <Polyline positions={futureRoute} pathOptions={{ color: '#7f2b12', weight: 10, opacity: 0.9 }} />
+                  <Polyline positions={futureRoute} pathOptions={{ color: '#ff8355', weight: 6, opacity: 1 }} />
                 </>}
-                {/* Traveled route — slightly muted blue */}
-                {pastRoute.length > 1 && <>
-                  <Polyline positions={pastRoute} pathOptions={{ color: '#0f3e8a', weight: 9, opacity: 0.85 }} />
-                  <Polyline positions={pastRoute} pathOptions={{ color: '#93C5FD', weight: 6, opacity: 0.9 }} />
-                </>}
+                {pastRoute.length > 1 && (
+                  <Polyline positions={pastRoute} pathOptions={{ color: '#5c5e6e', weight: 6, opacity: 0.55 }} />
+                )}
               </>
             )
           })()}
@@ -1187,20 +1236,20 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
           return (
             <div className="absolute top-0 left-0 right-0 z-10">
               {navLoading ? (
-                <div className="bg-[#1a4a3a] px-5 py-4 flex items-center gap-3 shadow-xl">
+                <div className="bg-surface-2 border-b border-line px-5 py-4 flex items-center gap-3 shadow-xl">
                   <span className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin flex-shrink-0" />
                   <div>
                     <p className="text-white font-bold text-base">Calculating route…</p>
-                    <p className="text-[#86efac] text-xs mt-0.5">Looking up destinations</p>
+                    <p className="text-accent text-xs mt-0.5">Looking up destinations</p>
                   </div>
                 </div>
               ) : navError ? (
-                <div className="bg-[#7c0000] px-5 py-4 flex items-center gap-3 shadow-xl">
+                <div className="bg-danger px-5 py-4 flex items-center gap-3 shadow-xl">
                   <span className="text-2xl flex-shrink-0">⚠️</span>
                   <p className="text-white font-semibold text-sm">{navError}</p>
                 </div>
               ) : step ? (
-                <div className="bg-[#1a4a3a] shadow-2xl">
+                <div className="bg-surface-2 border-b border-line shadow-2xl">
                   <div className="flex items-center gap-3 px-4 py-3 min-h-[76px]">
                     {/* Large direction arrow — Google Maps style */}
                     <div className="flex-shrink-0 w-14 flex items-center justify-center">
@@ -1211,14 +1260,14 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
 
                     {/* Street name */}
                     <div className="flex-1 min-w-0">
-                      <p className="text-[#86efac] text-xs font-semibold tracking-wide uppercase">towards</p>
+                      <p className="text-accent text-xs font-semibold tracking-wide uppercase">towards</p>
                       <p className="text-white font-black text-xl leading-tight line-clamp-1">{streetName}</p>
-                      <p className="text-[#86efac] text-sm font-semibold mt-0.5">{fmtDist(step.distance)}</p>
+                      <p className="text-accent text-sm font-semibold mt-0.5">{fmtDist(step.distance)}</p>
                     </div>
 
                     {/* Blue compass / re-centre button */}
                     <button
-                      className="w-11 h-11 bg-[#1A73E8] rounded-full flex items-center justify-center flex-shrink-0 shadow-lg active:scale-90 transition-transform"
+                      className="w-11 h-11 bg-accent rounded-full flex items-center justify-center flex-shrink-0 shadow-lg active:scale-90 transition-transform"
                       onClick={() => { if (!isTracking) setTracking(true); setForceCenterTick(t => t + 1) }}
                     >
                       <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
@@ -1231,9 +1280,9 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
                   {/* Next turn strip */}
                   {navSteps[currentStepIdx + 1] && (
                     <div className="bg-black/20 px-5 py-1.5 flex items-center gap-2 border-t border-white/5">
-                      <span className="text-[#86efac] text-[11px] font-semibold">Then:</span>
+                      <span className="text-accent text-[11px] font-semibold">Then:</span>
                       <span className="text-white text-[11px] flex-1 truncate">{navSteps[currentStepIdx + 1].instruction}</span>
-                      <span className="text-[#86efac] text-[11px] font-semibold flex-shrink-0">{fmtDist(navSteps[currentStepIdx + 1].distance)}</span>
+                      <span className="text-accent text-[11px] font-semibold flex-shrink-0">{fmtDist(navSteps[currentStepIdx + 1].distance)}</span>
                     </div>
                   )}
                 </div>
@@ -1264,24 +1313,24 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
         {/* Route preview banner */}
         {previewName && rideMode === 'idle' && (
           <div className="absolute top-3 left-3 right-3 z-10">
-            <div className="bg-[#0d1f3a]/95 backdrop-blur-md rounded-2xl border border-blue-500/30 shadow-xl overflow-hidden">
+            <div className="bg-surface-2/95 backdrop-blur-md rounded-2xl border border-accent/30 shadow-xl overflow-hidden">
               <div className="flex items-center gap-3 px-4 py-3">
                 {previewLoading ? (
-                  <span className="w-5 h-5 border-2 border-blue-400/30 border-t-blue-400 rounded-full animate-spin flex-shrink-0" />
+                  <span className="w-5 h-5 border-2 border-accent/30 border-t-accent rounded-full animate-spin flex-shrink-0" />
                 ) : (
-                  <div className="w-8 h-8 bg-blue-600/30 rounded-lg flex items-center justify-center flex-shrink-0 text-blue-400">
+                  <div className="w-8 h-8 bg-accent/20 rounded-lg flex items-center justify-center flex-shrink-0 text-accent">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="2,8 6,4 10,8 14,4" /></svg>
                   </div>
                 )}
                 <div className="flex-1 min-w-0">
                   <p className="text-white font-bold text-sm truncate">{previewName}</p>
                   {previewLoading ? (
-                    <p className="text-blue-300 text-xs">Fetching road route…</p>
+                    <p className="text-accent text-xs">Fetching road route…</p>
                   ) : (
                     <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                      {previewDistM > 0 && <span className="text-blue-300 text-xs">{(previewDistM / 1000).toFixed(1)} km</span>}
-                      {previewDurS > 0 && <span className="text-blue-300 text-xs">~{Math.ceil(previewDurS / 60)} min</span>}
-                      {previewStops.length > 2 && <span className="text-blue-300 text-xs">{previewStops.length - 2} stop{previewStops.length - 2 > 1 ? 's' : ''}</span>}
+                      {previewDistM > 0 && <span className="text-accent text-xs">{(previewDistM / 1000).toFixed(1)} km</span>}
+                      {previewDurS > 0 && <span className="text-accent text-xs">~{Math.ceil(previewDurS / 60)} min</span>}
+                      {previewStops.length > 2 && <span className="text-accent text-xs">{previewStops.length - 2} stop{previewStops.length - 2 > 1 ? 's' : ''}</span>}
                       {previewToll && (
                         <span className="text-accent-amber text-xs font-semibold">{previewToll}</span>
                       )}
@@ -1307,6 +1356,35 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
               </div>
               <button onClick={() => setMapTarget(null)} className="text-gray-400 text-lg leading-none ml-3">✕</button>
             </div>
+          </div>
+        )}
+
+        {/* Off-route notice — the snapped offset exceeded the corridor */}
+        {isOffRoute && rideStyle === 'routed' && (rideMode === 'solo' || rideMode === 'group') && !arrivalNotif && (
+          <div className="absolute top-[5.5rem] left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 bg-warn text-black rounded-full pl-4 pr-2 py-1.5 shadow-float whitespace-nowrap">
+            <span className="text-xs font-bold">Off route</span>
+            <button
+              onClick={() => {
+                const start = realPosition ?? INDONESIA_CENTER
+                const pending = stops.filter(s => !s.arrived).map(s => s.name)
+                if (pending.length === 0) return
+                setNavLoading(true)
+                planRoute(start[0], start[1], pending)
+                  .then(res => {
+                    if (!res) return
+                    setNavRoute(res.route.routeGeometry)
+                    setNavSteps(res.route.steps)
+                    setNavTotalDistance(res.route.totalDistance)
+                    setNavTotalDuration(res.route.totalDuration)
+                    setCurrentStepIdx(0)
+                  })
+                  .catch(() => setNavError('Re-route failed — continuing without guidance'))
+                  .finally(() => setNavLoading(false))
+              }}
+              className="bg-black/15 text-black text-xs font-bold px-3 py-1 rounded-full active:scale-95 transition-transform"
+            >
+              Re-route
+            </button>
           </div>
         )}
 
@@ -1413,15 +1491,13 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
               </button>
             </div>
           )}
-          {/* Re-centre pill — Google Maps style, only when not following */}
+          {/* Re-centre pill — only when the map isn't following the rider */}
           {!isTracking && (
             <button
-              className="bg-white/95 text-gray-800 font-semibold text-sm px-4 py-2.5 rounded-full flex items-center gap-2 shadow-lg active:scale-95 transition-all border border-gray-200/50"
+              className="bg-surface-2/90 backdrop-blur-md text-ink-hi font-semibold text-sm px-4 py-2.5 rounded-full flex items-center gap-2 shadow-float active:scale-95 transition-all border border-line"
               onClick={() => { setTracking(true); setForceCenterTick(t => t + 1) }}
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M8 1L5.5 10l2.5-2.5L10.5 10 8 1z" fill="#1A73E8"/>
-              </svg>
+              <Navigation2 size={15} className="text-accent" />
               Re-centre
             </button>
           )}
@@ -1443,45 +1519,41 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
           </div>
         )}
 
-        {/* Right-side floating controls — Google Maps style */}
+        {/* Right-side floating controls */}
         <div className="absolute right-4 z-10 flex flex-col items-center gap-2" style={{ bottom: rideMode !== 'idle' ? '5.5rem' : '5rem' }}>
-          {/* Compass — red north pointer */}
-          <button
-            className="w-11 h-11 bg-white/95 rounded-full flex items-center justify-center shadow-lg active:scale-90 transition-transform border border-gray-200/50"
+          <IconButton
+            label="Recentre on me"
+            icon={<Navigation2 size={19} className={isTracking ? 'text-accent' : ''} />}
             onClick={() => { if (!isTracking) setTracking(true); setForceCenterTick(t => t + 1) }}
-            title="North up"
-          >
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-              <path d="M11 3L8.5 13l2.5-2.5 2.5 2.5L11 3z" fill="#EA4335"/>
-              <path d="M11 19L8.5 9l2.5 2.5L13.5 9 11 19z" fill="#4285F4" opacity="0.5"/>
-            </svg>
-          </button>
-          {/* Search */}
-          <button
-            className="w-11 h-11 bg-white/95 rounded-full flex items-center justify-center shadow-lg active:scale-90 transition-transform border border-gray-200/50"
-            title="Search"
-          >
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#5f6368" strokeWidth="2" strokeLinecap="round">
-              <circle cx="7.5" cy="7.5" r="5"/>
-              <line x1="11.5" y1="11.5" x2="16" y2="16"/>
-            </svg>
-          </button>
-          {/* Volume */}
-          <button
-            className="w-11 h-11 bg-white/95 rounded-full flex items-center justify-center shadow-lg active:scale-90 transition-transform border border-gray-200/50"
-            title="Sound"
-          >
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#5f6368" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="2,6 6,6 10,2 10,16 6,12 2,12"/>
-              <path d="M12.5 5.5a5 5 0 0 1 0 7"/>
-            </svg>
-          </button>
+          />
+          <IconButton
+            label={showHeatmap ? 'Hide popular routes' : 'Show popular routes'}
+            icon={<Flame size={19} className={showHeatmap ? 'text-accent' : ''} />}
+            onClick={() => setShowHeatmap(v => !v)}
+          />
+          {riderPositions.length > 1 && (
+            <IconButton
+              label="Fit everyone on screen"
+              icon={<Users size={19} />}
+              onClick={() => setFitBoundsTick(t => t + 1)}
+            />
+          )}
         </div>
+
+        {/* Speedometer — live GPS speed during a ride */}
+        {(rideMode === 'solo' || rideMode === 'group') && (
+          <div className="absolute left-4 z-10 flex flex-col items-center" style={{ bottom: '5.5rem' }}>
+            <div className="bg-surface-1/90 backdrop-blur-md border border-line rounded-card shadow-float px-4 py-2 text-center">
+              <p className="text-ink-hi font-black text-2xl leading-none tabular-nums">{liveSpeed}</p>
+              <p className="text-ink-faint text-[10px] font-semibold tracking-wide mt-0.5">KM/H</p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Bottom bar — Google Maps ETA style during routed ride, live stats otherwise */}
       {(rideMode === 'solo' || rideMode === 'group') && rideStyle === 'routed' && navSteps.length > 0 ? (
-        <div className="bg-[#1c1c1e] border-t border-white/5 px-4 py-3 flex items-center gap-3">
+        <div className="bg-surface-2 border-t border-white/5 px-4 py-3 flex items-center gap-3">
           {/* × cancel / stop */}
           <button
             onClick={() => { setShowShareCard(true); setPendingEnd(true) }}
@@ -1490,7 +1562,7 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
 
           {/* ETA info — center */}
           <div className="flex-1 text-center">
-            <p className="text-[#FF9500] font-black text-2xl leading-none">
+            <p className="text-accent font-black text-2xl leading-none">
               {navDistanceRemaining !== null
                 ? `${Math.max(1, Math.ceil(navTotalDuration * (navDistanceRemaining / Math.max(navTotalDistance, 1)) / 60))} min`
                 : `${Math.ceil(navTotalDuration / 60)} min`}
@@ -1538,8 +1610,8 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
             <LiveStat label="Top Speed" value={`${maxSpeed}`} sub="km/h" />
             <LiveStat
               label="Remaining"
-              value={navDistanceRemaining !== null ? (navDistanceRemaining / 1000).toFixed(1) : `${distRemaining}`}
-              sub="km"
+              value={navDistanceRemaining !== null ? (navDistanceRemaining / 1000).toFixed(1) : '—'}
+              sub={navDistanceRemaining !== null ? 'km' : undefined}
             />
           </div>
         </div>
@@ -1579,27 +1651,11 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
             </div>
             <span className="text-xs text-gray-500">Total: {formatTime(elapsed)}</span>
           </div>
-          <div className="grid grid-cols-4 gap-2 mb-2">
-            <LiveStat label="Distance"  value={`${distanceTraveled}`}       sub="km"  />
-            <LiveStat label="Top Speed" value={`${maxSpeed}`}               sub="km/h" />
-            <LiveStat label="Avg Speed" value={`${avgSpeed}`}               sub="km/h" />
-            <LiveStat label="Lean Angle" value="28°"                        sub="max"  />
-          </div>
-          <div className="flex gap-2 overflow-x-auto no-scrollbar">
-            {[
-              { icon: '🛑', label: 'Hard Braking',  value: '2x',  color: '#ff453a' },
-              { icon: '⚡', label: 'Rapid Accel',   value: '3x',  color: '#ffd60a' },
-              { icon: '📱', label: 'Phone Alerts',  value: '1x',  color: '#0a84ff' },
-              { icon: '⛽', label: 'Fuel Est.',     value: '~0.8L', color: '#30d158' },
-            ].map(s => (
-              <div key={s.label} className="flex items-center gap-1.5 bg-bg-card rounded-xl px-3 py-1.5 flex-shrink-0 border border-white/5">
-                <span className="text-sm">{s.icon}</span>
-                <div>
-                  <p className="font-bold text-xs leading-none" style={{ color: s.color }}>{s.value}</p>
-                  <p className="text-gray-500 text-[9px] mt-0.5">{s.label}</p>
-                </div>
-              </div>
-            ))}
+          <div className="grid grid-cols-4 gap-2">
+            <LiveStat label="Distance"  value={`${distanceTraveled}`} sub="km"   />
+            <LiveStat label="Top Speed" value={`${maxSpeed}`}         sub="km/h" />
+            <LiveStat label="Avg Speed" value={`${avgSpeed}`}         sub="km/h" />
+            <LiveStat label="Stops"     value={`${stops.filter(s => s.arrived).length}/${stops.length}`} />
           </div>
         </div>
       )}
