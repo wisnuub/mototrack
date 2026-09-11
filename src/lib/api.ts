@@ -1,4 +1,13 @@
-const API_BASE = import.meta.env.VITE_API_URL ?? '/api'
+import { Capacitor } from '@capacitor/core'
+
+/**
+ * On the web the app is same-origin with the API (Vite proxies `/api` in dev),
+ * but a native WebView serves from its own localhost origin, so a relative path
+ * would resolve against the bundle instead of the server. The native build has
+ * to be given an absolute URL at build time.
+ */
+const API_BASE =
+  import.meta.env.VITE_API_URL ?? (Capacitor.isNativePlatform() ? '' : '/api')
 const TOKEN_KEY = 'mototrack_token'
 
 export function getToken(): string | null {
@@ -14,6 +23,9 @@ export function clearToken() {
 }
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  if (!API_BASE) {
+    throw new Error('VITE_API_URL must be set when building the native app')
+  }
   const token = getToken()
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(options.headers as Record<string, string> | undefined) }
   if (token) headers.Authorization = `Bearer ${token}`

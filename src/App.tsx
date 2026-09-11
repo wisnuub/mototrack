@@ -3,6 +3,7 @@ import { useStore } from './store/useStore'
 import { isSupabaseReady } from './lib/supabase'
 import { dbGetCurrentSession } from './lib/db'
 import { setToken, getToken } from './lib/api'
+import { flushRideQueue } from './lib/rides'
 import { useRealtimeRiders } from './hooks/useRealtimeRiders'
 import { useRealtimeMessages } from './hooks/useRealtimeMessages'
 import BottomNav from './components/layout/BottomNav'
@@ -385,6 +386,15 @@ export default function App() {
   useEffect(() => {
     history.pushState({ tab: activeTab }, '', `#${activeTab}`)
   }, [activeTab])
+
+  // Rides finished without signal are queued locally; retry on load and as soon
+  // as the connection comes back.
+  useEffect(() => {
+    const retry = () => { flushRideQueue().catch(e => console.error('flushRideQueue failed', e)) }
+    retry()
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [])
 
   useEffect(() => {
     const onPop = (e: PopStateEvent) => {

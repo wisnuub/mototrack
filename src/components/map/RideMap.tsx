@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -13,6 +13,9 @@ import type { NavStep } from '../../lib/routing'
 import { detectTolls, formatTollSummary } from '../../lib/tolls'
 import { cumulativeDistances, snapToRoute, bearingDeg, smoothBearing } from '../../lib/geo'
 import { buildHeatCells, heatColor } from '../../lib/heatmap'
+import { watchLocation, type LocationWatch } from '../../lib/location'
+import { fetchCommunityHeatmap } from '../../lib/rides'
+import type { CommunityHeatmap } from '../../lib/rides'
 import type { Rider } from '../../types'
 
 // Perpendicular distance from the planned route past which we consider the
@@ -109,10 +112,50 @@ function createRiderIcon(color: string, isYou: boolean, avatar = '🏍️', uid 
 
   return L.divIcon({
     html: svg,
-    className: '',
+    className: 'map-upright',
     iconSize: [W, H],
     iconAnchor: [CX, tipY + 3],
     popupAnchor: [0, -(tipY + 3)],
+  })
+}
+
+/**
+ * Google-Maps-style navigation puck: a chevron inside a disc, with a cone
+ * showing where the rider is pointed. Replaces the avatar teardrop while a ride
+ * is underway — during navigation the useful information is heading, not who
+ * you are.
+ *
+ * `rotationDeg` is the true compass heading in both camera modes. North-up, the
+ * puck visibly turns; heading-up, the wrapper counter-rotates by the same amount
+ * and the puck lands pointing up the screen.
+ */
+function createNavPuckIcon(rotationDeg: number) {
+  const S = 88
+  const C = S / 2
+
+  const svg = `<svg width="${S}" height="${S}" viewBox="0 0 ${S} ${S}" xmlns="http://www.w3.org/2000/svg" style="overflow:visible">
+  <defs>
+    <radialGradient id="npc" cx="50%" cy="100%" r="100%">
+      <stop offset="0%" stop-color="#ff6b35" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ff6b35" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="nps" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <g transform="rotate(${rotationDeg.toFixed(1)} ${C} ${C})">
+    <path d="M${C},${C} L26.5,8.1 A40,40 0 0,1 61.5,8.1 Z" fill="url(#npc)"/>
+    <circle cx="${C}" cy="${C}" r="14" fill="#ff6b35" stroke="#ffffff" stroke-width="3.5" filter="url(#nps)"/>
+    <path d="M${C},36 L50,49 L${C},45.5 L38,49 Z" fill="#ffffff"/>
+  </g>
+</svg>`
+
+  return L.divIcon({
+    html: svg,
+    className: '',
+    iconSize: [S, S],
+    iconAnchor: [C, C],
+    popupAnchor: [0, -C],
   })
 }
 
@@ -123,7 +166,7 @@ function createDestinationIcon() {
       <text x="20" y="25" text-anchor="middle" font-size="16">🏁</text>
     </svg>
   `
-  return L.divIcon({ html: svg, className: '', iconSize: [40, 48], iconAnchor: [20, 48], popupAnchor: [0, -48] })
+  return L.divIcon({ html: svg, className: 'map-upright', iconSize: [40, 48], iconAnchor: [20, 48], popupAnchor: [0, -48] })
 }
 
 function createStopIcon(emoji: string, arrived: boolean, num: number) {
@@ -136,7 +179,7 @@ function createStopIcon(emoji: string, arrived: boolean, num: number) {
       <text x="17" y="20" text-anchor="middle" font-size="10" font-weight="bold" fill="white">${label}</text>
     </svg>
   `
-  return L.divIcon({ html: svg, className: '', iconSize: [34, 42], iconAnchor: [17, 42], popupAnchor: [0, -42] })
+  return L.divIcon({ html: svg, className: 'map-upright', iconSize: [34, 42], iconAnchor: [17, 42], popupAnchor: [0, -42] })
 }
 
 function maneuverArrow(type: string, modifier: string): string {
@@ -207,6 +250,42 @@ function RecenterMap({ center, gpsGranted, forceTick, followingRef }: {
     map.once('moveend', () => { programmatic.current = false })
   }, [forceTick]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  return null
+}
+
+/**
+ * Entering or leaving heading-up resizes the wrapper, and Leaflet caches
+ * viewport dimensions — without this the map keeps drawing to the old size and
+ * tiles tear at the edges. Waits out the CSS transition before measuring.
+ */
+function ResizeOnCameraChange({ dep }: { dep: unknown }) {
+  const map = useMap()
+  useEffect(() => {
+    const t = setTimeout(() => map.invalidateSize({ animate: false }), 450)
+    return () => clearTimeout(t)
+  }, [dep, map])
+  return null
+}
+
+/** Reports the viewport to the parent so the heatmap can be fetched for it. */
+function BoundsReporter({ enabled, onBounds }: {
+  enabled: boolean
+  onBounds: (b: { minLat: number; minLng: number; maxLat: number; maxLng: number }) => void
+}) {
+  const map = useMap()
+  useEffect(() => {
+    if (!enabled) return
+    const report = () => {
+      const b = map.getBounds()
+      onBounds({
+        minLat: b.getSouth(), minLng: b.getWest(),
+        maxLat: b.getNorth(), maxLng: b.getEast(),
+      })
+    }
+    report()
+    map.on('moveend', report)
+    return () => { map.off('moveend', report) }
+  }, [map, enabled, onBounds])
   return null
 }
 
@@ -733,6 +812,9 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
   const [pendingEnd, setPendingEnd] = useState(false)
   const [forceCenterTick, setForceCenterTick] = useState(0)
   const [showHeatmap, setShowHeatmap] = useState(false)
+  const [communityHeat, setCommunityHeat] = useState<CommunityHeatmap | null>(null)
+  const [heatFailed, setHeatFailed] = useState(false)
+  const heatFetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mapFollowingRef = useRef(false)  // shared between RecenterMap + FitBounds
   const [stops, setStops] = useState<RideStop[]>(DEMO_STOPS)
   const [arrivalNotif, setArrivalNotif] = useState<string | null>(null)
@@ -745,8 +827,10 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null)
   const [hasGyro, setHasGyro] = useState(false)
   const [realPosition, setRealPosition] = useState<[number, number] | null>(null)
+  const [travelHeading, setTravelHeading] = useState(0)
+  const prevPosRef = useRef<[number, number] | null>(null)
   const [mapTarget, setMapTarget] = useState<{ coords: [number, number]; name: string } | null>(null)
-  const watchIdRef = useRef<number | null>(null)
+  const watchRef = useRef<LocationWatch | null>(null)
 
   // Route preview state (from Explore "Show on Map")
   const [previewPolyline, setPreviewPolyline] = useState<[number, number][]>([])
@@ -833,28 +917,36 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
   }, [])
 
   const startGpsWatch = (highFreq = false) => {
-    if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current)
-    if (!navigator.geolocation) { setGpsState('denied'); setGpsErrorCode(0); return }
+    watchRef.current?.stop()
     // Only show 'asking' if we've never had permission — avoids the spinner on every map visit
     if (localStorage.getItem('mototrack-gps-granted') !== '1') setGpsState('asking')
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude]
+    watchRef.current = watchLocation(
+      (fix) => {
+        const coords: [number, number] = [fix.lat, fix.lng]
+        // Heading from successive fixes rather than the platform's own value,
+        // which is null on most non-mobile browsers and noisy at a standstill.
+        // The 6m gate keeps a parked bike from spinning the puck on GPS jitter.
+        const prev = prevPosRef.current
+        if (!prev) {
+          prevPosRef.current = coords
+        } else if (haversineMeters(prev, coords) >= 6) {
+          const next = bearingDeg(prev, coords)
+          setTravelHeading(h => smoothBearing(h, next))
+          prevPosRef.current = coords
+        }
         setRealPosition(coords)
         setGpsState('granted')
         setGpsErrorCode(null)
-        setGpsAccuracy(Math.round(pos.coords.accuracy))
+        setGpsAccuracy(Math.round(fix.accuracy))
         localStorage.setItem('mototrack-gps-granted', '1')
       },
-      (err) => { setGpsState('denied'); setGpsErrorCode(err.code) },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        // Idle: allow 3s cached position; riding: always fresh for smooth tracking
-        maximumAge: highFreq ? 0 : 3000,
-      }
+      (reason) => {
+        setGpsState('denied')
+        // Kept as the browser's numbering so the existing error copy still reads.
+        setGpsErrorCode(reason === 'denied' ? 1 : reason === 'unavailable' ? 2 : 3)
+      },
+      { highAccuracy: highFreq },
     )
-    watchIdRef.current = watchId
   }
 
   // Switch GPS frequency when ride starts/stops
@@ -868,7 +960,7 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
     const onOrient = () => { setHasGyro(true); window.removeEventListener('deviceorientation', onOrient) }
     window.addEventListener('deviceorientation', onOrient)
     return () => {
-      if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current)
+      watchRef.current?.stop()
       window.removeEventListener('deviceorientation', onOrient)
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -877,6 +969,11 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
   const me = riders.find(r => r.id === myRiderId)
   // Prefer real GPS, fall back to rider position from store, then Indonesia-wide center
   const center: [number, number] = realPosition ?? (me ? [me.position.lat, me.position.lng] : INDONESIA_CENTER)
+
+  // Turn the camera only while actually under way. A rotated map is disorienting
+  // when parked, and the heading it would rotate to is stale at a standstill.
+  const isRiding = rideMode === 'solo' || rideMode === 'group'
+  const headingUp = isRiding && gpsState === 'granted'
 
   // Real ride figures, accumulated by the store from gated GPS fixes.
   const distanceTraveled = Number((activeRideSession?.distanceKm ?? 0).toFixed(1))
@@ -1026,19 +1123,55 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
       ? navSteps.slice(currentStepIdx).reduce((sum, s) => sum + s.distance, 0)
       : null
 
-  // ── Heatmap: where rides have actually gone ───────────────────────────────
+  // ── Heatmap: community aggregate, falling back to this rider's history ────
+  const handleHeatBounds = useCallback((b: { minLat: number; minLng: number; maxLat: number; maxLng: number }) => {
+    if (heatFetchTimer.current) clearTimeout(heatFetchTimer.current)
+    heatFetchTimer.current = setTimeout(() => {
+      fetchCommunityHeatmap(b)
+        .then(result => { setCommunityHeat(result); setHeatFailed(false) })
+        .catch(() => setHeatFailed(true))
+    }, 400)
+  }, [])
+
+  useEffect(() => () => { if (heatFetchTimer.current) clearTimeout(heatFetchTimer.current) }, [])
+
   const heatCells = useMemo(() => {
     if (!showHeatmap) return []
+
+    // An empty-but-successful response means nothing here cleared the anonymity
+    // threshold. That's a real answer, so don't quietly swap in this rider's own
+    // tracks and let them read it as community data.
+    if (communityHeat && !heatFailed) {
+      const max = communityHeat.cells.reduce((m, c) => Math.max(m, c.rides), 0)
+      return communityHeat.cells.map(c => ({
+        lat: c.lat,
+        lng: c.lng,
+        rides: c.rides,
+        intensity: max <= 1 ? 1 : Math.sqrt(c.rides / max),
+      }))
+    }
+
     const tracks = rideSessions
       .filter(s => s.route.length > 1)
       .map(s => s.route.map(w => [w.lat, w.lng] as [number, number]))
     return buildHeatCells(tracks)
-  }, [showHeatmap, rideSessions])
+  }, [showHeatmap, communityHeat, heatFailed, rideSessions])
+
+  // Cells are drawn to the resolution the server actually aggregated at, which
+  // coarsens as the viewport widens.
+  const heatRadiusM = useMemo(() => {
+    const cellDeg = communityHeat && !heatFailed ? communityHeat.cell : 0.0045
+    return (cellDeg * 111_320) / 2
+  }, [communityHeat, heatFailed])
 
   return (
     <div className="relative h-full flex flex-col">
       {/* Map */}
-      <div className="flex-1 relative">
+      <div className="flex-1 relative overflow-hidden">
+        <div
+          className={`map-rotor${headingUp ? ' is-heading-up' : ''}`}
+          style={{ '--map-rot': `${(-travelHeading).toFixed(1)}deg` } as CSSProperties}
+        >
         <MapContainer
           center={INDONESIA_CENTER}
           zoom={5}
@@ -1067,7 +1200,7 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
             <Circle
               key={`heat-${cell.lat}-${cell.lng}`}
               center={[cell.lat, cell.lng]}
-              radius={260}
+              radius={heatRadiusM}
               pathOptions={{
                 stroke: false,
                 fillColor: heatColor(cell.intensity),
@@ -1113,7 +1246,9 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
           {(realPosition || me) && (
             <Marker
               position={realPosition ?? [me!.position.lat, me!.position.lng]}
-              icon={createRiderIcon('#ff6b35', true, myAvatar, 'me', rideMode !== 'idle' ? { name: 'You', speed: me?.speed ?? 0 } : undefined)}
+              icon={isRiding
+                ? createNavPuckIcon(travelHeading)
+                : createRiderIcon('#ff6b35', true, myAvatar, 'me', rideMode !== 'idle' ? { name: 'You', speed: me?.speed ?? 0 } : undefined)}
             >
               <Popup className="moto-popup">
                 <div className="bg-bg-card rounded-xl p-3 min-w-[160px]">
@@ -1214,7 +1349,7 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
                 <circle cx="${size/2}" cy="${size/2}" r="${size*0.29}" fill="white" opacity="0.92"/>
                 <text x="${size/2}" y="${size/2 + size*0.115}" text-anchor="middle" font-size="${size*0.32}" font-weight="bold" fill="${color}">${label}</text>
               </svg>`,
-              className: '', iconSize: [size, Math.round(size * 36/28)], iconAnchor: [anchor, Math.round(size * 36/28)], popupAnchor: [0, -Math.round(size * 36/28)],
+              className: 'map-upright', iconSize: [size, Math.round(size * 36/28)], iconAnchor: [anchor, Math.round(size * 36/28)], popupAnchor: [0, -Math.round(size * 36/28)],
             })
             return (
               <Marker key={`prev-${i}`} position={stop.coords} icon={icon}>
@@ -1223,9 +1358,12 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
             )
           })}
 
+          <BoundsReporter enabled={showHeatmap} onBounds={handleHeatBounds} />
           <FitBounds positions={previewPolyline.length > 1 ? previewPolyline : previewStops.map(s => s.coords)} tick={fitBoundsTick} followingRef={mapFollowingRef} />
           <RecenterMap center={mapTarget ? mapTarget.coords : center} gpsGranted={gpsState === 'granted'} forceTick={forceCenterTick} followingRef={mapFollowingRef} />
+          <ResizeOnCameraChange dep={headingUp} />
         </MapContainer>
+        </div>
 
         {/* Navigation banner — Google Maps style, full-width flush to top */}
         {rideMode !== 'idle' && rideStyle === 'routed' && (() => {
@@ -1539,6 +1677,22 @@ export default function RideMap({ rideMode = 'idle', rideStyle = 'wind', userDes
             />
           )}
         </div>
+
+        {/* Heatmap legend — also explains an empty or fallback result */}
+        {showHeatmap && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 bg-surface-1/90 backdrop-blur-md border border-line rounded-full px-4 py-2 shadow-float flex items-center gap-2.5 whitespace-nowrap">
+            {heatCells.length === 0 ? (
+              <span className="text-ink-lo text-xs">No popular routes here yet</span>
+            ) : (
+              <>
+                <span className="text-ink-lo text-[10px] font-semibold">Quieter</span>
+                <span className="h-1.5 w-20 rounded-full" style={{ background: 'linear-gradient(90deg,#2b6cb0,#ffc107,#ff453a)' }} />
+                <span className="text-ink-lo text-[10px] font-semibold">Busier</span>
+              </>
+            )}
+            {heatFailed && <span className="text-warn text-[10px] font-semibold border-l border-line pl-2.5">Your rides only</span>}
+          </div>
+        )}
 
         {/* Speedometer — live GPS speed during a ride */}
         {(rideMode === 'solo' || rideMode === 'group') && (

@@ -7,9 +7,16 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "serve": "serve -s dist -l 3000",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "android:sync": "npm run build && cap sync android",
+    "android:open": "npm run build && cap sync android && cap open android",
+    "android:apk": "npm run build && cap sync android && cd android && gradlew.bat assembleDebug"
   },
   "dependencies": {
+    "@capacitor-community/background-geolocation": "^1.2.26",
+    "@capacitor/android": "^8.5.2",
+    "@capacitor/core": "^8.5.2",
+    "@capacitor/geolocation": "^8.2.2",
     "@supabase/supabase-js": "^2.105.4",
     "clsx": "^2.1.1",
     "date-fns": "^3.6.0",
@@ -22,6 +29,7 @@
     "zustand": "^4.5.2"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.5.2",
     "@types/leaflet": "^1.9.12",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",

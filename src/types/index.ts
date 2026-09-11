@@ -319,6 +319,17 @@ export interface RideWaypoint {
   altitude?: number
 }
 
+/**
+ * A place the rider never wants uploaded. Held only on the device — the server
+ * has no reason to know where home is, and the client does all the trimming.
+ */
+export interface PrivateZone {
+  id: string
+  lat: number
+  lng: number
+  label: string
+}
+
 export interface RideSession {
   id: string
   userId: string

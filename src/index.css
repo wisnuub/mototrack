@@ -141,3 +141,28 @@ button:active {
   transform: scale(0.97);
   transition: transform 0.1s;
 }
+
+/* ── Heading-up navigation camera ──────────────────────────────
+   Leaflet has no native rotation, so the whole map is spun inside an
+   oversized wrapper that the parent clips. Oversizing matters: a rotated
+   square leaves its corners uncovered unless it overhangs the viewport by
+   roughly half its diagonal. */
+.map-rotor {
+  position: absolute;
+  inset: 0;
+}
+
+.map-rotor.is-heading-up {
+  inset: -25%;
+  transform: rotate(var(--map-rot, 0deg));
+  transition: transform 400ms linear;
+}
+
+/* Pins would otherwise lie on their side with the map. Counter-rotating the
+   inner SVG about the pin tip keeps them upright without moving where they
+   point. The nav puck is deliberately excluded — it should turn with travel. */
+.map-rotor.is-heading-up .map-upright > svg {
+  transform: rotate(calc(-1 * var(--map-rot, 0deg)));
+  transform-origin: 50% 100%;
+  transition: transform 400ms linear;
+}

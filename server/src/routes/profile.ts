@@ -34,6 +34,23 @@ profileRouter.patch('/username', requireAuth, async (req: AuthedRequest, res) =>
   }
 })
 
+// Opting out stops this rider's waypoints counting toward the community
+// heatmap at all — including toward the rider threshold that lets a cell be
+// shown, so an opted-out rider can never help expose someone else's.
+profileRouter.get('/privacy', requireAuth, async (req: AuthedRequest, res) => {
+  const { rows } = await pool.query('select share_rides from profiles where id = $1', [req.userId])
+  res.json({ shareRides: rows[0]?.share_rides ?? true })
+})
+
+profileRouter.patch('/privacy', requireAuth, async (req: AuthedRequest, res) => {
+  const { shareRides } = req.body ?? {}
+  if (typeof shareRides !== 'boolean') {
+    return res.status(400).json({ error: 'shareRides must be a boolean' })
+  }
+  await pool.query('update profiles set share_rides = $1 where id = $2', [shareRides, req.userId])
+  res.status(204).end()
+})
+
 profileRouter.get('/search', requireAuth, async (req: AuthedRequest, res) => {
   const q = String(req.query.q ?? '').trim()
   if (!q) return res.json([])

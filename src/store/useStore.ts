@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { Rider, Group, Bike, MaintenanceRecord, WeatherData, TabId, TripTemplate, ChatMessage, Conversation, VoiceChannelParticipant, MusicTrack, BikeModification, ModCategory, ActivityPost, ActivityType, BadgeType, RideSession, RideWaypoint, MotoEvent, ShopProduct, EventInteraction, InstagramAccount, InstagramPost } from '../types'
+import type { Rider, Group, Bike, MaintenanceRecord, WeatherData, TabId, TripTemplate, ChatMessage, Conversation, VoiceChannelParticipant, MusicTrack, BikeModification, ModCategory, ActivityPost, ActivityType, BadgeType, RideSession, RideWaypoint, PrivateZone, MotoEvent, ShopProduct, EventInteraction, InstagramAccount, InstagramPost } from '../types'
 import {
   MOCK_RIDERS, MOCK_GROUPS, MOCK_BIKES, MOCK_MAINTENANCE, MOCK_TRIP_TEMPLATES,
   MOCK_CONVERSATIONS, MOCK_MESSAGES, MOCK_EVENTS, MOCK_PRODUCTS,
@@ -8,6 +8,7 @@ import {
 } from '../data/mockData'
 import { isSupabaseReady } from '../lib/supabase'
 import { haversineMeters } from '../lib/geo'
+import { saveRideToApi, fetchShareRides, setShareRidesOnApi } from '../lib/rides'
 
 // GPS quality gates for ride tracking.
 const MAX_FIX_ACCURACY_M = 50   // discard fixes vaguer than this
@@ -95,6 +96,16 @@ interface AppState {
   startRideSession: () => void
   stopRideSession: () => void
   recordRideWaypoint: (lat: number, lng: number, speed: number, heading: number, leanAngle?: number, accuracy?: number) => void
+
+  // Places never uploaded with a ride. Device-local.
+  privateZones: PrivateZone[]
+  addPrivateZone: (lat: number, lng: number, label: string) => void
+  removePrivateZone: (id: string) => void
+
+  // Whether this rider's tracks feed the community heatmap. Server-owned.
+  shareRides: boolean
+  loadPrivacySettings: () => Promise<void>
+  setShareRides: (on: boolean) => Promise<void>
 
   // Explore
   tripTemplates: TripTemplate[]
@@ -593,6 +604,41 @@ export const useStore = create<AppState>()(
             get().showToast('Ride saved locally, but failed to sync — check your connection')
           })
         }
+        // Contributes to the community heatmap. The full track is kept locally;
+        // only the uploaded copy has private zones cut out of it.
+        saveRideToApi(finished, get().privateZones).catch(e => console.error('saveRideToApi failed', e))
+      },
+
+      privateZones: [],
+
+      addPrivateZone: (lat, lng, label) => set(state => ({
+        privateZones: [...state.privateZones, { id: `pz-${nextId++}`, lat, lng, label }],
+      })),
+
+      removePrivateZone: (id) => set(state => ({
+        privateZones: state.privateZones.filter(z => z.id !== id),
+      })),
+
+      shareRides: true,
+
+      loadPrivacySettings: async () => {
+        try {
+          set({ shareRides: await fetchShareRides() })
+        } catch (e) {
+          console.error('fetchShareRides failed', e)
+        }
+      },
+
+      setShareRides: async (on) => {
+        const prev = get().shareRides
+        set({ shareRides: on })
+        try {
+          await setShareRidesOnApi(on)
+        } catch (e) {
+          console.error('setShareRides failed', e)
+          set({ shareRides: prev })
+          get().showToast('Could not save that — check your connection')
+        }
       },
 
       recordRideWaypoint: (lat, lng, speed, heading, leanAngle, accuracy) => {
@@ -1036,6 +1082,7 @@ export const useStore = create<AppState>()(
         setupCompletedForUserId: state.setupCompletedForUserId,
         eventInteractions: state.eventInteractions,
         following: state.following,
+        privateZones: state.privateZones,
       }),
     }
   )

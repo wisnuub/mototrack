@@ -624,6 +624,109 @@ function RideSessionCard({ session }: { session: RideSession }) {
 
 // ── My Rides tab ────────────────────────────────────────────────
 
+function RidePrivacyPanel() {
+  const shareRides = useStore(s => s.shareRides)
+  const setShareRides = useStore(s => s.setShareRides)
+  const loadPrivacySettings = useStore(s => s.loadPrivacySettings)
+  const privateZones = useStore(s => s.privateZones)
+  const addPrivateZone = useStore(s => s.addPrivateZone)
+  const removePrivateZone = useStore(s => s.removePrivateZone)
+  const showToast = useStore(s => s.showToast)
+
+  const [label, setLabel] = useState('')
+  const [locating, setLocating] = useState(false)
+
+  useEffect(() => { loadPrivacySettings() }, [loadPrivacySettings])
+
+  const defaultLabel = privateZones.length === 0 ? 'Home' : `Zone ${privateZones.length + 1}`
+
+  // Taken from the current GPS fix rather than a typed address — geocoding an
+  // address would send the very location this feature exists to protect.
+  const addHere = () => {
+    if (!navigator.geolocation) return showToast('This device has no location access')
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        addPrivateZone(pos.coords.latitude, pos.coords.longitude, label.trim() || defaultLabel)
+        setLabel('')
+        setLocating(false)
+        showToast('Private zone added — rides near here stay off the map')
+      },
+      () => { setLocating(false); showToast('Could not read your location') },
+      { enableHighAccuracy: true, timeout: 10000 },
+    )
+  }
+
+  return (
+    <div className="bg-bg-card rounded-2xl border border-white/5 p-4 space-y-4">
+      <div className="flex items-start gap-3">
+        <Shield size={18} className="text-accent mt-0.5 flex-shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-white font-semibold text-sm">Contribute to the community map</p>
+          <p className="text-gray-500 text-xs mt-1 leading-relaxed">
+            Your routes help show which roads riders actually use. An area only ever
+            appears once at least three riders have ridden it.
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-checked={shareRides}
+          aria-label="Contribute to the community map"
+          onClick={() => setShareRides(!shareRides)}
+          className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ${shareRides ? 'bg-accent' : 'bg-white/15'}`}
+        >
+          <span
+            className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${shareRides ? 'translate-x-[22px]' : 'translate-x-0.5'}`}
+          />
+        </button>
+      </div>
+
+      <div className="border-t border-white/5 pt-3 space-y-2">
+        <p className="text-white font-semibold text-sm">Private zones</p>
+        <p className="text-gray-500 text-xs leading-relaxed">
+          Rides are trimmed around these places before anything is uploaded. Kept on
+          this device only — the server is never told where they are.
+        </p>
+
+        {privateZones.map(z => (
+          <div key={z.id} className="flex items-center gap-2 bg-white/5 rounded-xl px-3 py-2">
+            <MapPin size={14} className="text-accent flex-shrink-0" />
+            <span className="flex-1 text-white text-sm truncate">{z.label}</span>
+            <span className="text-gray-600 text-[10px] tabular-nums">
+              {z.lat.toFixed(3)}, {z.lng.toFixed(3)}
+            </span>
+            <button
+              onClick={() => removePrivateZone(z.id)}
+              aria-label={`Remove ${z.label}`}
+              className="text-gray-500 hover:text-moto-red transition-colors"
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+
+        <div className="flex gap-2">
+          <input
+            value={label}
+            onChange={e => setLabel(e.target.value)}
+            placeholder={defaultLabel}
+            maxLength={24}
+            className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white text-sm placeholder:text-gray-600 focus:outline-none focus:border-accent"
+          />
+          <button
+            onClick={addHere}
+            disabled={locating}
+            className="flex items-center gap-1.5 bg-accent/15 text-accent text-xs font-semibold px-3 py-2 rounded-xl disabled:opacity-50 whitespace-nowrap"
+          >
+            <Plus size={14} />
+            {locating ? 'Locating…' : 'Add here'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function MyRidesTab({
   myRides, activeRideSession, stopRideSession,
 }: {
@@ -634,6 +737,7 @@ function MyRidesTab({
   const [ridePrivacy, setRidePrivacy] = useState<Record<string, boolean>>({})
   return (
     <div className="space-y-3">
+      <RidePrivacyPanel />
       {activeRideSession && (
         <div className="bg-green-400/10 border border-green-400/30 rounded-2xl p-4">
           <div className="flex items-center justify-between mb-2">
