@@ -87,6 +87,8 @@
       map.touchZoomRotate.disableRotation();
       map.on('styledata', drawTrack);
       map.on('style.load', brightenNight);
+      // The style asks for a few icons its own sprite lacks.
+      map.on('styleimagemissing', ({ id }) => map.hasImage(id) || map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }));
       map.on('load', drawTrack);
       // Start with the credits folded into their (i) button.
       map.once('load', () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));

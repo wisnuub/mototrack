@@ -39,8 +39,8 @@ pub fn Intercom() -> impl IntoView {
         })
     };
     let join = move |_| {
-        if let (Some(g), Some(me)) = (group.get_untracked(), st.me.get_untracked()) {
-            native::voice_join(st, g, &me.name);
+        if let Some(g) = group.get_untracked() {
+            native::voice_join(st, g);
         }
     };
     let talker = move |p: VoicePeer| {

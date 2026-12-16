@@ -13,7 +13,7 @@ use base64::{Engine, prelude::BASE64_STANDARD as B64};
 use futures_util::{SinkExt, StreamExt};
 use moto_server::{App, attest::sha256_hex, open_db, router, state};
 use moto_shared::{api::*, trust::*, ws::*};
-use phone::Phone;
+use phone::{Phone, recording};
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::Connection;
 use std::{path::Path, time::Duration};
@@ -228,44 +228,6 @@ async fn setup(schema: &str) -> Option<Api> {
         state,
         phone,
     })
-}
-
-/// Ten minutes at about 50 km/h, different for every seed.
-fn recording(seed: u64) -> Vec<Sample> {
-    let mut x = seed | 1;
-    let mut noise = move || {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        (x % 20_001) as f64 / 10_000.0 - 1.0
-    };
-    let start = moto_server::now_ms() - 602_000;
-    let (mut lat, mut lng, mut brg) = (-6.2 + seed as f64 / 1e3, 106.8, 40.0_f64);
-    (0..600)
-        .map(|i| {
-            let spd = 14.0 + noise();
-            let turn = if i % 60 > 50 { 12.0 } else { noise() };
-            brg = (brg + turn).rem_euclid(360.0);
-            lat += spd * brg.to_radians().cos() / 111_195.0;
-            lng += spd * brg.to_radians().sin() / (111_195.0 * 0.994);
-            Sample {
-                t: start + i * 1000,
-                e: 9_000 + i * 1000,
-                lat: lat + noise() * 4e-6,
-                lng: lng + noise() * 4e-6,
-                alt: Some(30.0 + noise() as f32),
-                spd: spd as f32,
-                brg: Some(brg as f32),
-                acc: 5.0,
-                sats: 15,
-                cn0: 30.0 + noise() as f32,
-                cn0_sd: 5.0,
-                mock: false,
-                vib: Some(1.3),
-                yaw: Some(turn as f32),
-            }
-        })
-        .collect()
 }
 
 #[tokio::test]

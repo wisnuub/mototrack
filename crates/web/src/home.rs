@@ -42,6 +42,22 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
     follow.forget();
 
     Effect::new(move |_| map::theme(st.dark()));
+    // Follow the rider from the first fix of a ride; dragging the map stops it.
+    let riding = Memo::new(move |_| {
+        st.phone
+            .with(|p| p.ride.as_ref().is_some_and(|r| r.kmh > 0.0 || r.km > 0.0))
+    });
+    Effect::new(move |_| {
+        if riding.get() {
+            let me = untrack(|| st.my_id()).to_string();
+            set_timeout(
+                move || {
+                    map::follow(&me);
+                },
+                std::time::Duration::from_secs(1),
+            );
+        }
+    });
     Effect::new(move |_| {
         let (me, now) = (st.my_id(), st.now.get());
         // An open ride recording has the map to itself.
@@ -265,6 +281,13 @@ fn RidePanel() -> impl IntoView {
     let ride = Memo::new(move |_| st.phone.with(|p| p.ride.clone()));
     let riding = Memo::new(move |_| ride.with(Option::is_some));
     let is_native = Memo::new(move |_| st.phone.with(|p| p.native));
+    let starting = Memo::new(move |_| st.phone.with(|p| p.starting));
+    let outdated = RwSignal::new(false);
+    if let Some(mine) = untrack(|| st.phone.with(|p| p.version.clone())) {
+        spawn_local(async move {
+            outdated.set(api::latest_app().await.is_some_and(|v| v != mine));
+        });
+    }
     let sharing = Memo::new(move |_| st.phone.with(|p| p.sharing));
     let uploading = Memo::new(move |_| st.phone.with(|p| p.uploading > 0));
     let clock = RwSignal::new(fmt::now());
@@ -292,6 +315,9 @@ fn RidePanel() -> impl IntoView {
                 <Icon name="triangle-alert"/><span>{t}</span><Icon name="chevron-right"/>
             </button>
         })}
+        <Show when=move || outdated.get() && !riding.get()>
+            <a class="notice" href="/mototrack.apk"><Icon name="download"/><span>"Versi baru MotoTrack tersedia. Ketuk untuk memasang."</span></a>
+        </Show>
         <Show when=move || riding.get()>
             <div class="hud">
                 <div class="hud-speed">
@@ -314,7 +340,7 @@ fn RidePanel() -> impl IntoView {
                     </HoldButton>
                 }.into_any()
             } else if is_native.get() {
-                view! { <button class="btn primary big" on:click=move |_| native::start_ride()><Icon name="navigation"/>"Mulai riding"</button> }.into_any()
+                view! { <button class="btn primary big" disabled=starting on:click=move |_| native::start_ride()><Icon name="navigation"/>{move || if starting.get() { "Menyiapkan" } else { "Mulai riding" }}</button> }.into_any()
             } else {
                 view! {
                     <button class="btn big" class:primary=move || !sharing.get() on:click=move |_| native::share(st, !sharing.get_untracked())>
@@ -491,6 +517,9 @@ pub fn share_code(st: Store) {
         "Gabung grup riding \"{}\" di MotoTrack. Kode: {}\n{origin}/?kode={}",
         g.name, g.code, g.code
     );
+    if native::share_text(&text) {
+        return;
+    }
     let nav = window().navigator();
     let data = js_sys::Object::new();
     js_sys::Reflect::set(&data, &"text".into(), &text.clone().into()).ok();

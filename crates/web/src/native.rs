@@ -16,6 +16,8 @@ pub struct Phone {
     /// Running inside the Android app.
     pub native: bool,
     pub sharing: bool,
+    /// Waiting for the server to open a ride.
+    pub starting: bool,
     pub ride: Option<LiveRide>,
     /// Finished rides still waiting for a connection.
     pub uploading: u32,
@@ -75,7 +77,7 @@ extern "C" {
     #[wasm_bindgen(method)]
     fn share(this: &Bridge, on: bool);
     #[wasm_bindgen(method, js_name = voiceJoin)]
-    fn voice_join(this: &Bridge, group: &str, name: &str);
+    fn voice_join(this: &Bridge, group: &str);
     #[wasm_bindgen(method, js_name = voiceLeave)]
     fn voice_leave(this: &Bridge);
     #[wasm_bindgen(method, js_name = voiceMute)]
@@ -84,6 +86,8 @@ extern "C" {
     fn set_output(this: &Bridge, id: i32);
     #[wasm_bindgen(method)]
     fn fix(this: &Bridge);
+    #[wasm_bindgen(method, js_name = shareText)]
+    fn share_text(this: &Bridge, text: &str);
 
     #[wasm_bindgen(js_namespace = MotoVoice, js_name = supported)]
     fn web_voice_supported() -> bool;
@@ -165,6 +169,10 @@ pub fn stop_ride() {
 pub fn fix_problem() {
     bridge(|b| b.fix());
 }
+/// Android's share sheet. False in a browser.
+pub fn share_text(text: &str) -> bool {
+    bridge(|b| b.share_text(text)).is_some()
+}
 pub fn set_output(id: i32) {
     bridge(|b| b.set_output(id));
 }
@@ -234,8 +242,8 @@ thread_local! {
     static SENDER: std::cell::RefCell<Option<Sender>> = const { std::cell::RefCell::new(None) };
 }
 
-pub fn voice_join(st: Store, group: Uuid, name: &str) {
-    if bridge(|b| b.voice_join(&group.to_string(), name)).is_some() {
+pub fn voice_join(st: Store, group: Uuid) {
+    if bridge(|b| b.voice_join(&group.to_string())).is_some() {
         return;
     }
     if !web_voice_supported() {

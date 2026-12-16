@@ -178,7 +178,7 @@ h3 { font-size: 1rem; font-weight: 800; margin-top: 8px; }
 
 .notice {
   display: flex; align-items: center; gap: 12px; width: 100%;
-  padding: 12px 14px; border-radius: 12px; background: var(--raised); font-size: .95rem;
+  padding: 12px 14px; border-radius: 12px; background: var(--raised); font-size: .95rem; text-decoration: none;
 }
 .notice span { flex: 1; display: grid; gap: 2px; }
 .notice.warn > .icon:first-child { color: var(--warn); }

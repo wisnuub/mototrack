@@ -79,3 +79,16 @@ pub async fn patch<T: DeserializeOwned>(path: &str, body: &impl Serialize) -> Re
 pub async fn delete(path: &str, body: &impl Serialize) -> Res<()> {
     request(Method::DELETE, path, json(body)).await.map(drop)
 }
+
+/// Version of the Android app offered for download.
+pub async fn latest_app() -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct App {
+        version: String,
+    }
+    let r = gloo_net::http::Request::get("/app.json")
+        .send()
+        .await
+        .ok()?;
+    Some(r.json::<App>().await.ok()?.version)
+}
