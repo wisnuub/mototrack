@@ -39,7 +39,9 @@ pub fn router() -> Router<App> {
 /// Loads every group into the hub at startup.
 pub async fn load_all(app: &App) -> anyhow::Result<()> {
     let rows: Vec<(Uuid, Uuid, bool)> =
-        sqlx::query_as("select group_id, user_id, sharing from members").fetch_all(&app.db).await?;
+        sqlx::query_as("select group_id, user_id, sharing from members")
+            .fetch_all(&app.db)
+            .await?;
     let mut groups: HashMap<Uuid, HashMap<Uuid, bool>> = HashMap::new();
     for (g, u, s) in rows {
         groups.entry(g).or_default().insert(u, s);
@@ -61,7 +63,11 @@ async fn sync_hub(app: &App, group: Uuid) -> Result<()> {
 }
 
 fn require_member(app: &App, group: Uuid, user: Uuid) -> Result<()> {
-    if app.hub.is_member(group, user) { Ok(()) } else { Err(not_found()) }
+    if app.hub.is_member(group, user) {
+        Ok(())
+    } else {
+        Err(not_found())
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -93,7 +99,8 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
     let groups: Vec<GroupRow> = sqlx::query_as(
         "select g.id, g.name, g.code, g.owner_id, g.dest_name, g.dest_lat, g.dest_lng, m.sharing,
                 (select count(*) from messages x
-                  where x.group_id = g.id and x.id > m.read_id and x.user_id <> $1) as unread
+                  where x.group_id = g.id and x.id > m.read_id and x.user_id <> $1
+                  and x.kind <> 'system') as unread
          from members m join groups g on g.id = m.group_id
          where m.user_id = $1 and ($2::uuid is null or g.id = $2)
          order by m.joined_at",
@@ -155,7 +162,11 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
 }
 
 async fn load_one(app: &App, user: Uuid, group: Uuid) -> Result<Json<Group>> {
-    load(app, user, Some(group)).await?.pop().map(Json).ok_or_else(not_found)
+    load(app, user, Some(group))
+        .await?
+        .pop()
+        .map(Json)
+        .ok_or_else(not_found)
 }
 
 async fn list(State(app): State<App>, User(me): User) -> Result<Json<Vec<Group>>> {
@@ -170,7 +181,9 @@ async fn one(State(app): State<App>, User(me): User, Path(id): Path<Uuid>) -> Re
 fn random_code() -> String {
     const ABC: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     let mut r = rand::rng();
-    (0..6).map(|_| ABC[r.random_range(0..ABC.len())] as char).collect()
+    (0..6)
+        .map(|_| ABC[r.random_range(0..ABC.len())] as char)
+        .collect()
 }
 
 async fn check_group_count(app: &App, me: Uuid) -> Result<()> {
@@ -178,10 +191,18 @@ async fn check_group_count(app: &App, me: Uuid) -> Result<()> {
         .bind(me)
         .fetch_one(&app.db)
         .await?;
-    if n >= MAX_GROUPS { Err(bad("Maksimal 20 grup per akun")) } else { Ok(()) }
+    if n >= MAX_GROUPS {
+        Err(bad("Maksimal 20 grup per akun"))
+    } else {
+        Ok(())
+    }
 }
 
-async fn create(State(app): State<App>, User(me): User, Json(b): Json<NewGroup>) -> Result<Json<Group>> {
+async fn create(
+    State(app): State<App>,
+    User(me): User,
+    Json(b): Json<NewGroup>,
+) -> Result<Json<Group>> {
     let name = clean_name(&b.name, "Nama grup", 40)?;
     check_group_count(&app, me).await?;
     let mut tx = app.db.begin().await?;
@@ -210,9 +231,17 @@ async fn create(State(app): State<App>, User(me): User, Json(b): Json<NewGroup>)
     load_one(&app, me, id).await
 }
 
-async fn join(State(app): State<App>, User(me): User, Json(b): Json<JoinGroup>) -> Result<Json<Group>> {
-    let code: String =
-        b.code.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase();
+async fn join(
+    State(app): State<App>,
+    User(me): User,
+    Json(b): Json<JoinGroup>,
+) -> Result<Json<Group>> {
+    let code: String = b
+        .code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_uppercase();
     let key = format!("join:{me}");
     app.limiter.check(&key, 20)?;
     let found: Option<Uuid> = sqlx::query_scalar("select id from groups where code = $1")
@@ -268,7 +297,11 @@ async fn patch(
             return Err(forbidden());
         }
         let name = clean_name(&name, "Nama grup", 40)?;
-        sqlx::query("update groups set name = $2 where id = $1").bind(id).bind(name).execute(&app.db).await?;
+        sqlx::query("update groups set name = $2 where id = $1")
+            .bind(id)
+            .bind(name)
+            .execute(&app.db)
+            .await?;
     }
     if let Some(sharing) = b.sharing {
         sqlx::query("update members set sharing = $3 where group_id = $1 and user_id = $2")
@@ -281,7 +314,10 @@ async fn patch(
     if let Some(dest) = b.destination {
         let dest = match dest {
             Some(p) if !valid_latlng(p.lat, p.lng) => return Err(bad("Lokasi tidak valid")),
-            Some(p) => Some(Place { name: clean_name(&p.name, "Nama tujuan", 80)?, ..p }),
+            Some(p) => Some(Place {
+                name: clean_name(&p.name, "Nama tujuan", 80)?,
+                ..p
+            }),
             None => None,
         };
         sqlx::query("update groups set dest_name = $2, dest_lat = $3, dest_lng = $4 where id = $1")
@@ -301,7 +337,11 @@ async fn patch(
     load_one(&app, me, id).await
 }
 
-async fn new_code(State(app): State<App>, User(me): User, Path(id): Path<Uuid>) -> Result<Json<Group>> {
+async fn new_code(
+    State(app): State<App>,
+    User(me): User,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Group>> {
     if owner_of(&app, id).await? != me {
         return Err(forbidden());
     }
@@ -346,7 +386,12 @@ pub async fn remove_member(app: &App, group: Uuid, user: Uuid) -> Result<()> {
                 .execute(&mut *tx)
                 .await?
         }
-        None => sqlx::query("delete from groups where id = $1").bind(group).execute(&mut *tx).await?,
+        None => {
+            sqlx::query("delete from groups where id = $1")
+                .bind(group)
+                .execute(&mut *tx)
+                .await?
+        }
     };
     tx.commit().await?;
     sync_hub(app, group).await
@@ -433,7 +478,9 @@ async fn post_message(
 }
 
 async fn system_message(app: &App, group: Uuid, user: Uuid, body: &str) -> Result<()> {
-    post_message(app, group, user, MessageKind::System, body, None).await.map(drop)
+    post_message(app, group, user, MessageKind::System, body, None)
+        .await
+        .map(drop)
 }
 
 #[derive(Deserialize)]
@@ -468,7 +515,10 @@ async fn send(
     Json(b): Json<NewMessage>,
 ) -> Result<Json<ChatMessage>> {
     require_member(&app, id, me)?;
-    if !matches!(b.kind, MessageKind::Text | MessageKind::Quick | MessageKind::Location) {
+    if !matches!(
+        b.kind,
+        MessageKind::Text | MessageKind::Quick | MessageKind::Location
+    ) {
         return Err(forbidden());
     }
     let body = b.body.trim();
@@ -500,13 +550,19 @@ async fn read(State(app): State<App>, User(me): User, Path(id): Path<Uuid>) -> R
 // ---- SOS ----
 
 async fn my_groups(app: &App, me: Uuid) -> Result<Vec<Uuid>> {
-    Ok(sqlx::query_scalar("select group_id from members where user_id = $1")
-        .bind(me)
-        .fetch_all(&app.db)
-        .await?)
+    Ok(
+        sqlx::query_scalar("select group_id from members where user_id = $1")
+            .bind(me)
+            .fetch_all(&app.db)
+            .await?,
+    )
 }
 
-async fn sos_start(State(app): State<App>, User(me): User, Json(b): Json<SosBody>) -> Result<StatusCode> {
+async fn sos_start(
+    State(app): State<App>,
+    User(me): User,
+    Json(b): Json<SosBody>,
+) -> Result<StatusCode> {
     let at = b.lat.zip(b.lng).filter(|p| valid_latlng(p.0, p.1));
     let fresh: bool = sqlx::query_scalar(
         "insert into sos (user_id, lat, lng) values ($1,$2,$3)
@@ -539,11 +595,15 @@ async fn sos_start(State(app): State<App>, User(me): User, Json(b): Json<SosBody
 }
 
 async fn sos_end(State(app): State<App>, User(me): User) -> Result<StatusCode> {
-    let n = sqlx::query("delete from sos where user_id = $1").bind(me).execute(&app.db).await?;
+    let n = sqlx::query("delete from sos where user_id = $1")
+        .bind(me)
+        .execute(&app.db)
+        .await?;
     if n.rows_affected() > 0 {
         for g in my_groups(&app, me).await? {
             system_message(&app, g, me, "sudah aman").await?;
-            app.hub.send_group(g, &ServerMsg::SosEnd { group: g, user: me });
+            app.hub
+                .send_group(g, &ServerMsg::SosEnd { group: g, user: me });
         }
     }
     Ok(StatusCode::NO_CONTENT)

@@ -29,7 +29,11 @@ impl Policy {
         let roots = Pem::iter_from_buffer(ROOTS_PEM)
             .map(|p| {
                 let p = p.expect("bundled root");
-                p.parse_x509().expect("bundled root").public_key().raw.to_vec()
+                p.parse_x509()
+                    .expect("bundled root")
+                    .public_key()
+                    .raw
+                    .to_vec()
             })
             .collect();
         Self { roots, app_certs }
@@ -48,7 +52,11 @@ pub struct Attested {
 
 /// Checks the chain. `Err` means it is malformed or not about our challenge;
 /// a valid chain from a phone that does not qualify comes back with `problem`.
-pub fn verify(chain: &[Vec<u8>], challenge: &[u8], policy: &Policy) -> Result<Attested, &'static str> {
+pub fn verify(
+    chain: &[Vec<u8>],
+    challenge: &[u8],
+    policy: &Policy,
+) -> Result<Attested, &'static str> {
     if chain.is_empty() || chain.len() > 10 {
         return Err("Rantai sertifikat tidak valid");
     }
@@ -63,8 +71,17 @@ pub fn verify(chain: &[Vec<u8>], challenge: &[u8], policy: &Policy) -> Result<At
     if public_key.len() != 65 || public_key[0] != 4 {
         return Err("Jenis kunci tidak didukung");
     }
-    let serials = certs.iter().map(|c| format!("{:x}", c.tbs_certificate.serial)).collect();
-    let done = |problem| Ok(Attested { public_key: public_key.clone(), serials, problem });
+    let serials = certs
+        .iter()
+        .map(|c| format!("{:x}", c.tbs_certificate.serial))
+        .collect();
+    let done = |problem| {
+        Ok(Attested {
+            public_key: public_key.clone(),
+            serials,
+            problem,
+        })
+    };
 
     for (i, c) in certs.iter().enumerate() {
         let issuer = certs.get(i + 1).unwrap_or(c);
@@ -78,7 +95,9 @@ pub fn verify(chain: &[Vec<u8>], challenge: &[u8], policy: &Policy) -> Result<At
     }
     let root = certs.last().unwrap().public_key().raw;
     if !policy.roots.iter().any(|r| r == root) {
-        return done(Some("HP ini tidak punya sertifikat keamanan resmi dari Google"));
+        return done(Some(
+            "HP ini tidak punya sertifikat keamanan resmi dari Google",
+        ));
     }
 
     let ext = leaf

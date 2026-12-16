@@ -109,7 +109,11 @@ pub struct GroupPatch {
     pub name: Option<String>,
     pub sharing: Option<bool>,
     /// `Some(None)` clears the destination.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
     pub destination: Option<Option<Place>>,
 }
 
@@ -314,6 +318,9 @@ mod tests {
         assert!(p.destination.is_none());
         let p: GroupPatch = serde_json::from_str(r#"{"destination":null}"#).unwrap();
         assert_eq!(p.destination, Some(None));
-        assert_eq!(serde_json::to_string(&p).unwrap(), r#"{"name":null,"sharing":null,"destination":null}"#);
+        assert_eq!(
+            serde_json::to_string(&p).unwrap(),
+            r#"{"name":null,"sharing":null,"destination":null}"#
+        );
     }
 }

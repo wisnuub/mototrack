@@ -1,0 +1,9 @@
+[build]
+target = "index.html"
+dist = "../../dist"
+public_url = "/"
+cargo_profile = "web"
+minify = "on_release"
+
+[watch]
+ignore = ["../../dist"]

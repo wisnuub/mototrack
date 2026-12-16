@@ -11,7 +11,8 @@ async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,sqlx=warn".into()),
         )
         .with_ansi(false)
         .init();
@@ -33,7 +34,9 @@ async fn main() -> anyhow::Result<()> {
 
     let addr = var("LISTEN", "127.0.0.1:4000");
     let web = PathBuf::from(var("WEB_DIR", "dist"));
-    let listener = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("bind {addr}"))?;
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .with_context(|| format!("bind {addr}"))?;
     tracing::info!("MotoTrack on http://{addr}");
     axum::serve(listener, router(app, &web))
         .with_graceful_shutdown(async {

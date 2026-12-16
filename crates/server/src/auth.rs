@@ -46,7 +46,10 @@ impl FromRequestParts<App> for User {
 }
 
 fn bearer(h: &HeaderMap) -> Option<&str> {
-    h.get("authorization")?.to_str().ok()?.strip_prefix("Bearer ")
+    h.get("authorization")?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
 }
 
 fn token_hash(token: &str) -> Vec<u8> {
@@ -71,17 +74,27 @@ async fn new_session(app: &App, user: Uuid) -> Result<Session> {
         .bind(user)
         .execute(&app.db)
         .await?;
-    Ok(Session { token, user: load_me(app, user).await? })
+    Ok(Session {
+        token,
+        user: load_me(app, user).await?,
+    })
 }
 
 pub async fn load_me(app: &App, user: Uuid) -> Result<Me> {
-    let (id, name, username, email, hof_hidden) = sqlx::query_as::<_, (Uuid, String, Option<String>, String, bool)>(
-        "select id, name, username, email, hof_hidden from users where id = $1",
-    )
-    .bind(user)
-    .fetch_one(&app.db)
-    .await?;
-    Ok(Me { id, name, username, email, hof_hidden })
+    let (id, name, username, email, hof_hidden) =
+        sqlx::query_as::<_, (Uuid, String, Option<String>, String, bool)>(
+            "select id, name, username, email, hof_hidden from users where id = $1",
+        )
+        .bind(user)
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Me {
+        id,
+        name,
+        username,
+        email,
+        hof_hidden,
+    })
 }
 
 // ---- Passwords ----
@@ -133,8 +146,15 @@ pub fn clean_name(raw: &str, what: &str, max: usize) -> Result<String> {
 fn clean_username(raw: &str) -> Result<String> {
     let u = raw.trim().trim_start_matches('@').to_lowercase();
     let ok = (3..=20).contains(&u.len())
-        && u.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if ok { Ok(u) } else { Err(bad("Username 3 sampai 20 karakter: huruf, angka, garis bawah")) }
+        && u.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if ok {
+        Ok(u)
+    } else {
+        Err(bad(
+            "Username 3 sampai 20 karakter: huruf, angka, garis bawah",
+        ))
+    }
 }
 
 // ---- Rate limiting ----
@@ -158,7 +178,12 @@ impl Limiter {
         }
     }
     pub fn hit(&self, key: &str) {
-        self.0.lock().unwrap().entry(key.into()).or_insert((0, Instant::now())).0 += 1;
+        self.0
+            .lock()
+            .unwrap()
+            .entry(key.into())
+            .or_insert((0, Instant::now()))
+            .0 += 1;
     }
     pub fn clear(&self, key: &str) {
         self.0.lock().unwrap().remove(key);
@@ -167,18 +192,30 @@ impl Limiter {
 
 /// Address reported by the Cloudflare tunnel, the only public way in.
 fn client_ip(h: &HeaderMap) -> String {
-    h.get("cf-connecting-ip").and_then(|v| v.to_str().ok()).unwrap_or("local").to_owned()
+    h.get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("local")
+        .to_owned()
 }
 
 // ---- Handlers ----
 
-async fn signup(State(app): State<App>, h: HeaderMap, Json(b): Json<SignUp>) -> Result<Json<Session>> {
+async fn signup(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(b): Json<SignUp>,
+) -> Result<Json<Session>> {
     let ip = format!("signup:{}", client_ip(&h));
-    app.limiter.check(&ip, 10)?;
+    // Generous: a whole group may sign up behind one Wi-Fi or carrier address.
+    app.limiter.check(&ip, 40)?;
     let name = clean_name(&b.name, "Nama", 40)?;
     let username = clean_username(&b.username)?;
     let email = b.email.trim().to_lowercase();
-    if email.len() > 200 || !email.split_once('@').is_some_and(|(a, d)| !a.is_empty() && d.contains('.')) {
+    if email.len() > 200
+        || !email
+            .split_once('@')
+            .is_some_and(|(a, d)| !a.is_empty() && d.contains('.'))
+    {
         return Err(bad("Email tidak valid"));
     }
     check_password(&b.password)?;
@@ -206,9 +243,16 @@ async fn signup(State(app): State<App>, h: HeaderMap, Json(b): Json<SignUp>) -> 
     Ok(Json(new_session(&app, id).await?))
 }
 
-async fn signin(State(app): State<App>, h: HeaderMap, Json(b): Json<SignIn>) -> Result<Json<Session>> {
+async fn signin(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(b): Json<SignIn>,
+) -> Result<Json<Session>> {
     let login = b.login.trim().trim_start_matches('@').to_lowercase();
-    let keys = [(format!("login:{login}"), 8), (format!("ip:{}", client_ip(&h)), 40)];
+    let keys = [
+        (format!("login:{login}"), 8),
+        (format!("ip:{}", client_ip(&h)), 40),
+    ];
     for (k, max) in &keys {
         app.limiter.check(k, *max)?;
     }
@@ -241,7 +285,11 @@ async fn me(State(app): State<App>, User(id): User) -> Result<Json<Me>> {
     Ok(Json(load_me(&app, id).await?))
 }
 
-async fn patch_me(State(app): State<App>, User(id): User, Json(b): Json<MePatch>) -> Result<Json<Me>> {
+async fn patch_me(
+    State(app): State<App>,
+    User(id): User,
+    Json(b): Json<MePatch>,
+) -> Result<Json<Me>> {
     let name = b.name.map(|n| clean_name(&n, "Nama", 40)).transpose()?;
     let username = b.username.map(|u| clean_username(&u)).transpose()?;
     sqlx::query(
@@ -254,7 +302,13 @@ async fn patch_me(State(app): State<App>, User(id): User, Json(b): Json<MePatch>
     .bind(b.hof_hidden)
     .execute(&app.db)
     .await
-    .map_err(|e| if is_duplicate(&e) { bad("Username sudah dipakai") } else { e.into() })?;
+    .map_err(|e| {
+        if is_duplicate(&e) {
+            bad("Username sudah dipakai")
+        } else {
+            e.into()
+        }
+    })?;
     Ok(Json(load_me(&app, id).await?))
 }
 
@@ -282,14 +336,25 @@ async fn change_password(
     require_password(&app, id, b.old).await?;
     let hash = hash_password(b.new).await?;
     let mut tx = app.db.begin().await?;
-    sqlx::query("update users set password_hash = $2 where id = $1").bind(id).bind(hash).execute(&mut *tx).await?;
-    sqlx::query("delete from sessions where user_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("update users set password_hash = $2 where id = $1")
+        .bind(id)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("delete from sessions where user_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     app.hub.disconnect(id);
     Ok(Json(new_session(&app, id).await?))
 }
 
-async fn delete_me(State(app): State<App>, User(id): User, Json(b): Json<DeleteAccount>) -> Result<StatusCode> {
+async fn delete_me(
+    State(app): State<App>,
+    User(id): User,
+    Json(b): Json<DeleteAccount>,
+) -> Result<StatusCode> {
     require_password(&app, id, b.password).await?;
     let groups: Vec<Uuid> = sqlx::query_scalar("select group_id from members where user_id = $1")
         .bind(id)
@@ -298,7 +363,10 @@ async fn delete_me(State(app): State<App>, User(id): User, Json(b): Json<DeleteA
     for g in groups {
         crate::groups::remove_member(&app, g, id).await?;
     }
-    sqlx::query("delete from users where id = $1").bind(id).execute(&app.db).await?;
+    sqlx::query("delete from users where id = $1")
+        .bind(id)
+        .execute(&app.db)
+        .await?;
     app.hub.disconnect(id);
     Ok(StatusCode::NO_CONTENT)
 }

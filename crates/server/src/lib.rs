@@ -47,10 +47,21 @@ pub fn now_ms() -> i64 {
 /// Opens the database and migrates it. Everything lives in its own Postgres
 /// schema, next to whatever v1 left behind.
 pub async fn open_db(url: &str, schema: &str) -> anyhow::Result<PgPool> {
-    anyhow::ensure!(schema.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'));
+    anyhow::ensure!(
+        schema
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    );
     let opts = PgConnectOptions::from_str(url)?.options([("search_path", schema)]);
-    let db = PgPoolOptions::new().max_connections(16).connect_with(opts).await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!("create schema if not exists {schema}"))).execute(&db).await?;
+    let db = PgPoolOptions::new()
+        .max_connections(16)
+        .connect_with(opts)
+        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "create schema if not exists {schema}"
+    )))
+    .execute(&db)
+    .await?;
     sqlx::migrate!().run(&db).await?;
     Ok(db)
 }
@@ -68,7 +79,10 @@ pub async fn state(db: PgPool, policy: attest::Policy) -> anyhow::Result<App> {
 }
 
 fn header(name: &'static str, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
-    SetResponseHeaderLayer::overriding(HeaderName::from_static(name), HeaderValue::from_static(value))
+    SetResponseHeaderLayer::overriding(
+        HeaderName::from_static(name),
+        HeaderValue::from_static(value),
+    )
 }
 
 pub fn router(app: App, web: &Path) -> Router {
@@ -100,15 +114,20 @@ pub fn router(app: App, web: &Path) -> Router {
 pub async fn watch_revocations(app: App) {
     loop {
         let r = tokio::task::spawn_blocking(|| -> anyhow::Result<HashSet<String>> {
-            let v: serde_json::Value = ureq::get("https://android.googleapis.com/attestation/status")
-                .config()
-                .timeout_global(Some(Duration::from_secs(60)))
-                .build()
-                .call()?
-                .body_mut()
-                .read_json()?;
-            let e = v["entries"].as_object().ok_or_else(|| anyhow::anyhow!("unexpected format"))?;
-            Ok(e.keys().map(|k| k.trim_start_matches('0').to_lowercase()).collect())
+            let v: serde_json::Value =
+                ureq::get("https://android.googleapis.com/attestation/status")
+                    .config()
+                    .timeout_global(Some(Duration::from_secs(60)))
+                    .build()
+                    .call()?
+                    .body_mut()
+                    .read_json()?;
+            let e = v["entries"]
+                .as_object()
+                .ok_or_else(|| anyhow::anyhow!("unexpected format"))?;
+            Ok(e.keys()
+                .map(|k| k.trim_start_matches('0').to_lowercase())
+                .collect())
         })
         .await;
         let wait = match r {

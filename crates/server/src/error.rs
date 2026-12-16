@@ -38,7 +38,10 @@ impl IntoResponse for Error {
             Self::Client(c, m) => (c, m),
             Self::Internal(e) => {
                 tracing::error!("{e:#}");
-                (StatusCode::INTERNAL_SERVER_ERROR, "Server bermasalah, coba lagi".into())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Server bermasalah, coba lagi".into(),
+                )
             }
         };
         (code, Json(ApiError { error })).into_response()
@@ -47,5 +50,6 @@ impl IntoResponse for Error {
 
 /// True when an insert hit a unique index.
 pub fn is_duplicate(e: &sqlx::Error) -> bool {
-    e.as_database_error().is_some_and(|d| d.is_unique_violation())
+    e.as_database_error()
+        .is_some_and(|d| d.is_unique_violation())
 }

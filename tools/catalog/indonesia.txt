@@ -182,5 +182,3 @@ Sanex 100|100|bebek; QJ 100|100|bebek; QJ 125|125|naked
 GR 100|100|bebek; GR 110|110|bebek
 @Dayang
 DY 100|100|bebek; DY 110|110|bebek
-@Mocin Lainnya
-Bebek 100|100|bebek; Bebek 110|110|bebek; Matic 110|110|matic; Matic 125|125|matic; Sport 150|150|naked

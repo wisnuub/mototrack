@@ -1,0 +1,127 @@
+//! Hall of Fame, drawn as an Indonesian direction sign: names on the left,
+//! distances on the right.
+
+use crate::{api, fmt, store::store, ui::*};
+use leptos::prelude::*;
+use moto_shared::api::*;
+use wasm_bindgen_futures::spawn_local;
+
+const BOARDS: [(&str, &str); 4] = [
+    ("distance", "Total jarak"),
+    ("longest", "Ride terjauh"),
+    ("days", "Paling rajin"),
+    ("groups", "Grup"),
+];
+const PERIODS: [(&str, &str); 3] = [
+    ("month", "Bulan ini"),
+    ("year", "Tahun ini"),
+    ("all", "Sepanjang masa"),
+];
+
+#[component]
+pub fn HofTab() -> impl IntoView {
+    let st = store();
+    let board = RwSignal::new(0usize);
+    let period = RwSignal::new(0usize);
+    // Keeps the board the answer belongs to, for the right unit.
+    let data = RwSignal::new(None::<(usize, Result<Hof, String>)>);
+    Effect::new(move |_| {
+        let (b, p) = (board.get(), period.get());
+        spawn_local(async move {
+            let r = api::get::<Hof>(&format!(
+                "/hof?board={}&period={}",
+                BOARDS[b].0, PERIODS[p].0
+            ))
+            .await;
+            // Ignore answers to a filter that is no longer selected.
+            if (board.get_untracked(), period.get_untracked()) == (b, p) {
+                data.set(Some((b, r.map_err(|e| e.text))));
+            }
+        });
+    });
+    view! {
+        <section class="page hof">
+            <header class="page-head"><h1>"Hall of Fame"</h1></header>
+            <div class="segments">
+                {BOARDS.iter().enumerate().map(|(i, b)| view! {
+                    <button aria-pressed=move || (board.get() == i).to_string() on:click=move |_| board.set(i)>{b.1}</button>
+                }).collect_view()}
+            </div>
+            <div class="periods">
+                {PERIODS.iter().enumerate().map(|(i, p)| view! {
+                    <button aria-pressed=move || (period.get() == i).to_string() on:click=move |_| period.set(i)>{p.1}</button>
+                }).collect_view()}
+            </div>
+            {move || match data.get() {
+                None => view! { <div class="sign blank"><p>"Memuat papan"</p></div> }.into_any(),
+                Some((_, Err(e))) => view! { <p class="hint center">{e}</p> }.into_any(),
+                Some((b, Ok(h))) => view! { <Board rows=h.rows board=BOARDS[b].0/> <Champions list=h.champions/> }.into_any(),
+            }}
+            <div class="fair">
+                <Icon name="shield-check"/>
+                <p>
+                    <b>"Cuma ride asli yang dihitung."</b>
+                    " Tiap ride dicek dari sinyal satelit, getaran dan putaran HP, jam GPS, dan chip keamanan HP. Lokasi palsu otomatis ditolak."
+                </p>
+            </div>
+            <Show when=move || st.me.with(|m| m.as_ref().is_some_and(|m| m.hof_hidden))>
+                <p class="hint">"Kamu sedang disembunyikan dari papan ini. Ubah di tab Saya."</p>
+            </Show>
+        </section>
+    }
+}
+
+#[component]
+fn Board(rows: Vec<HofRow>, board: &'static str) -> impl IntoView {
+    if rows.is_empty() {
+        return view! {
+            <div class="sign blank">
+                <b>"Papan ini masih kosong"</b>
+                <p>"Jadi yang pertama: mulai riding dari aplikasi Android, minimal 1 km."</p>
+            </div>
+        }
+        .into_any();
+    }
+    let days = board == "days";
+    let row = move |r: HofRow| {
+        let value = if days {
+            fmt::num(r.value, 0)
+        } else {
+            fmt::km(r.value)
+        };
+        view! {
+            <li class:me=r.me class:top=r.rank <= 3>
+                <i>{r.rank}</i>
+                {r.bike_brand.map(|b| view! { <BrandTile id=b/> })}
+                <span><b>{r.name}</b>{r.detail.map(|d| view! { <small>{d}</small> })}</span>
+                <strong>{value}<small>{if days { "hari" } else { "km" }}</small></strong>
+            </li>
+        }
+    };
+    view! {
+        <ol class="sign">{rows.into_iter().map(row).collect_view()}</ol>
+        {(board == "groups").then(|| view! { <p class="hint">"Jarak grup dihitung dari ride anggota sejak mereka bergabung."</p> })}
+    }
+    .into_any()
+}
+
+#[component]
+fn Champions(list: Vec<Champion>) -> impl IntoView {
+    let row = |c: Champion| {
+        let m: usize = c.month.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
+        view! {
+            <li>
+                <time>{fmt::month(m - 1)}<small>{c.month.get(..4).unwrap_or("").to_string()}</small></time>
+                {c.bike_brand.map(|b| view! { <BrandTile id=b/> })}
+                <span><b>{c.name}</b><small>{c.bike}</small></span>
+                <strong>{fmt::num(c.distance_km, 0)}" km"</strong>
+            </li>
+        }
+    };
+    (!list.is_empty()).then(|| {
+        view! {
+            <h2>"Juara bulanan"</h2>
+            <ul class="champions">{list.into_iter().map(row).collect_view()}</ul>
+        }
+    })
+}

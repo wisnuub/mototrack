@@ -1,0 +1,298 @@
+//! Location and audio. Inside the Android app these calls go to the native
+//! service; in a browser the same features run on web APIs, minus recording.
+
+use crate::{fmt, store::Store};
+use gloo_storage::{LocalStorage, Storage};
+use leptos::prelude::*;
+use moto_shared::{api::DeviceStatus, ws::*};
+use serde::Deserialize;
+use uuid::Uuid;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::spawn_local;
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Phone {
+    /// Running inside the Android app.
+    pub native: bool,
+    pub sharing: bool,
+    pub ride: Option<LiveRide>,
+    /// Finished rides still waiting for a connection.
+    pub uploading: u32,
+    pub device: Option<DeviceStatus>,
+    /// Something the rider has to fix, e.g. a missing permission.
+    pub problem: Option<String>,
+    pub voice: Option<LiveVoice>,
+    pub outputs: Vec<AudioOut>,
+    pub output: Option<i32>,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LiveRide {
+    pub since: i64,
+    pub km: f64,
+    pub kmh: f32,
+    /// A mock location app was noticed during this ride.
+    #[serde(default)]
+    pub mock: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LiveVoice {
+    pub group: Uuid,
+    pub muted: bool,
+    #[serde(default)]
+    pub talking: Vec<Uuid>,
+    /// My own microphone is transmitting right now.
+    #[serde(default)]
+    pub mic: bool,
+    #[serde(default)]
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AudioOut {
+    pub id: i32,
+    pub name: String,
+    /// bluetooth, wired, speaker or earpiece
+    pub kind: String,
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(thread_local_v2, js_name = MotoNative)]
+    static BRIDGE: Option<Bridge>;
+    pub type Bridge;
+    #[wasm_bindgen(method)]
+    fn session(this: &Bridge, token: &str);
+    #[wasm_bindgen(method)]
+    fn state(this: &Bridge) -> String;
+    #[wasm_bindgen(method, js_name = startRide)]
+    fn start_ride(this: &Bridge);
+    #[wasm_bindgen(method, js_name = stopRide)]
+    fn stop_ride(this: &Bridge);
+    #[wasm_bindgen(method)]
+    fn share(this: &Bridge, on: bool);
+    #[wasm_bindgen(method, js_name = voiceJoin)]
+    fn voice_join(this: &Bridge, group: &str, name: &str);
+    #[wasm_bindgen(method, js_name = voiceLeave)]
+    fn voice_leave(this: &Bridge);
+    #[wasm_bindgen(method, js_name = voiceMute)]
+    fn voice_mute(this: &Bridge, muted: bool);
+    #[wasm_bindgen(method, js_name = setOutput)]
+    fn set_output(this: &Bridge, id: i32);
+    #[wasm_bindgen(method)]
+    fn fix(this: &Bridge);
+
+    #[wasm_bindgen(js_namespace = MotoVoice, js_name = supported)]
+    fn web_voice_supported() -> bool;
+    #[wasm_bindgen(js_namespace = MotoVoice, js_name = start, catch)]
+    async fn web_voice_start(send: &Closure<dyn Fn(Vec<u8>)>) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_namespace = MotoVoice, js_name = stop)]
+    async fn web_voice_stop();
+    #[wasm_bindgen(js_namespace = MotoVoice, js_name = receive)]
+    fn web_voice_receive(id: &str, opus: &[u8]);
+    #[wasm_bindgen(js_namespace = MotoVoice, js_name = mute)]
+    fn web_voice_mute(m: bool);
+    #[wasm_bindgen(js_namespace = MotoVoice, js_name = talking)]
+    fn web_voice_talking() -> String;
+    #[wasm_bindgen(js_namespace = MotoVoice, js_name = micActive)]
+    fn web_voice_mic() -> bool;
+}
+
+fn bridge<R>(f: impl FnOnce(&Bridge) -> R) -> Option<R> {
+    BRIDGE.with(|b| b.as_ref().map(f))
+}
+
+/// Connects the native side to the store. Called once.
+pub fn init(st: Store) {
+    let update = Closure::<dyn Fn(String)>::new(move |json: String| {
+        if let Ok(p) = serde_json::from_str::<Phone>(&json)
+            && st.phone.get_untracked() != p
+        {
+            st.phone.set(p);
+        }
+    });
+    let w = window();
+    js_sys::Reflect::set(&w, &"motoState".into(), update.as_ref()).ok();
+    update.forget();
+    if let Some(s) = bridge(|b| b.state()) {
+        if let Ok(p) = serde_json::from_str(&s) {
+            st.phone.set(p);
+        }
+        return;
+    }
+    // Browser: keep the talking indicators moving.
+    set_interval(
+        move || {
+            if st.phone.with_untracked(|p| p.voice.is_none()) {
+                return;
+            }
+            let talking: Vec<Uuid> = serde_json::from_str(&web_voice_talking()).unwrap_or_default();
+            let mic = web_voice_mic();
+            let same = st.phone.with_untracked(|p| {
+                p.voice
+                    .as_ref()
+                    .is_some_and(|v| v.talking == talking && v.mic == mic)
+            });
+            if !same {
+                st.phone.update(|p| {
+                    if let Some(v) = &mut p.voice {
+                        v.talking = talking;
+                        v.mic = mic;
+                    }
+                });
+            }
+        },
+        std::time::Duration::from_millis(250),
+    );
+    if LocalStorage::get("moto.share").unwrap_or(false) {
+        share(st, true);
+    }
+}
+
+pub fn session(token: Option<&str>) {
+    bridge(|b| b.session(token.unwrap_or("")));
+}
+pub fn start_ride() {
+    bridge(|b| b.start_ride());
+}
+pub fn stop_ride() {
+    bridge(|b| b.stop_ride());
+}
+/// Opens the right system screen for `Phone::problem`.
+pub fn fix_problem() {
+    bridge(|b| b.fix());
+}
+pub fn set_output(id: i32) {
+    bridge(|b| b.set_output(id));
+}
+
+// ---- Location ----
+
+thread_local! {
+    static WATCH: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn share(st: Store, on: bool) {
+    if bridge(|b| b.share(on)).is_some() {
+        return;
+    }
+    let Ok(geo) = window().navigator().geolocation() else {
+        return st.toast("Browser ini tidak mendukung lokasi");
+    };
+    if let Some(id) = WATCH.take() {
+        geo.clear_watch(id);
+    }
+    LocalStorage::set("moto.share", on).ok();
+    st.phone.update(|p| p.sharing = on);
+    if !on {
+        st.send(&ClientMsg::Hide);
+        return;
+    }
+    let last = std::cell::Cell::new(0);
+    let ok = Closure::<dyn Fn(web_sys::Position)>::new(move |p: web_sys::Position| {
+        let now = fmt::now();
+        if now - last.get() < 1500 {
+            return;
+        }
+        last.set(now);
+        let c = p.coords();
+        st.send(&ClientMsg::Pos(LivePos {
+            lat: c.latitude(),
+            lng: c.longitude(),
+            speed_kmh: c.speed().unwrap_or(0.0) as f32 * 3.6,
+            heading: c.heading().filter(|h| h.is_finite()).map(|h| h as f32),
+            accuracy: c.accuracy() as f32,
+            ..Default::default()
+        }));
+    });
+    let fail = Closure::<dyn Fn(web_sys::PositionError)>::new(move |e: web_sys::PositionError| {
+        if e.code() == web_sys::PositionError::PERMISSION_DENIED {
+            share(st, false);
+            st.toast("Izin lokasi ditolak. Aktifkan lewat pengaturan browser.");
+        }
+    });
+    let opts = web_sys::PositionOptions::new();
+    opts.set_enable_high_accuracy(true);
+    let id = geo.watch_position_with_error_callback_and_options(
+        ok.as_ref().unchecked_ref(),
+        Some(fail.as_ref().unchecked_ref()),
+        &opts,
+    );
+    ok.forget();
+    fail.forget();
+    WATCH.set(id.ok());
+}
+
+// ---- Intercom ----
+
+type Sender = Closure<dyn Fn(Vec<u8>)>;
+
+thread_local! {
+    static SENDER: std::cell::RefCell<Option<Sender>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn voice_join(st: Store, group: Uuid, name: &str) {
+    if bridge(|b| b.voice_join(&group.to_string(), name)).is_some() {
+        return;
+    }
+    if !web_voice_supported() {
+        return st
+            .toast("Browser ini belum mendukung intercom. Pakai Chrome atau aplikasi Android.");
+    }
+    st.phone.update(|p| {
+        p.voice = Some(LiveVoice {
+            group,
+            muted: false,
+            talking: vec![],
+            mic: false,
+            connected: true,
+        })
+    });
+    spawn_local(async move {
+        let send = Closure::<dyn Fn(Vec<u8>)>::new(move |b: Vec<u8>| st.send_voice(b));
+        match web_voice_start(&send).await {
+            Ok(_) => {
+                SENDER.set(Some(send));
+                st.send(&ClientMsg::VoiceJoin { group });
+            }
+            Err(_) => {
+                voice_leave(st);
+                st.toast("Mikrofon tidak bisa dipakai. Cek izin mikrofon.");
+            }
+        }
+    });
+}
+
+pub fn voice_leave(st: Store) {
+    if bridge(|b| b.voice_leave()).is_some() {
+        return;
+    }
+    st.phone.update(|p| p.voice = None);
+    st.send(&ClientMsg::VoiceLeave);
+    spawn_local(async {
+        web_voice_stop().await;
+        SENDER.set(None);
+    });
+}
+
+pub fn voice_mute(st: Store, muted: bool) {
+    if bridge(|b| b.voice_mute(muted)).is_some() {
+        return;
+    }
+    web_voice_mute(muted);
+    st.send(&ClientMsg::VoiceMute { muted });
+    st.phone.update(|p| {
+        if let Some(v) = &mut p.voice {
+            v.muted = muted;
+        }
+    });
+}
+
+pub fn voice_receive(frame: &[u8]) {
+    if let Some((id, _, opus)) = parse_voice_down(frame) {
+        web_voice_receive(&id.to_string(), opus);
+    }
+}

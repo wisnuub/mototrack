@@ -7,7 +7,6 @@ default-members = ["crates/shared", "crates/server"]
 version = "2.0.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/wisnuub/mototrack"
 
 [workspace.dependencies]
 moto-shared = { path = "crates/shared" }

@@ -126,8 +126,14 @@ impl Reason {
             MockProvider | BrokenChain | TimeWarp | Teleport | NoVibration | Replay => {
                 Verdict::Rejected
             }
-            NoRotation | NoSatellites | FlatSignal | SpeedMismatch | ImpossibleAcceleration
-            | TooPerfect | NotAMotorcycle | TooManyGaps => Verdict::Suspicious,
+            NoRotation
+            | NoSatellites
+            | FlatSignal
+            | SpeedMismatch
+            | ImpossibleAcceleration
+            | TooPerfect
+            | NotAMotorcycle
+            | TooManyGaps => Verdict::Suspicious,
             DeviceUntrusted | TooShort => Verdict::Unranked,
         }
     }
@@ -216,7 +222,11 @@ pub fn evaluate(samples: &[Sample], ctx: Context) -> Report {
         }
     }
 
-    let moving: Vec<&Sample> = s.iter().copied().filter(|p| p.spd > CLEARLY_MOVING_MS).collect();
+    let moving: Vec<&Sample> = s
+        .iter()
+        .copied()
+        .filter(|p| p.spd > CLEARLY_MOVING_MS)
+        .collect();
     if moving.len() >= 30 {
         check_vibration(&moving, &mut reasons);
         check_signal(&moving, &mut reasons);
@@ -263,12 +273,18 @@ fn worst(reasons: &[Reason]) -> Verdict {
         Verdict::Suspicious => 2,
         Verdict::Rejected => 3,
     };
-    reasons.iter().map(|r| r.severity()).max_by_key(|v| rank(*v)).unwrap_or(Verdict::Verified)
+    reasons
+        .iter()
+        .map(|r| r.severity())
+        .max_by_key(|v| rank(*v))
+        .unwrap_or(Verdict::Verified)
 }
 
 /// GNSS time, the phone's monotonic clock and the server clock must agree.
 fn time_warp(s: &[&Sample], ctx: &Context) -> bool {
-    let (Some(a), Some(b)) = (s.first(), s.last()) else { return false };
+    let (Some(a), Some(b)) = (s.first(), s.last()) else {
+        return false;
+    };
     if s.windows(2).any(|w| w[1].e <= w[0].e || w[1].t < w[0].t) {
         return true;
     }
@@ -296,7 +312,11 @@ struct Measured {
 
 fn measure(s: &[&Sample]) -> Measured {
     let mut m = Measured::default();
-    let good: Vec<&Sample> = s.iter().copied().filter(|p| p.acc <= MAX_ACCURACY_M).collect();
+    let good: Vec<&Sample> = s
+        .iter()
+        .copied()
+        .filter(|p| p.acc <= MAX_ACCURACY_M)
+        .collect();
     for w in good.windows(2) {
         let (a, b) = (w[0], w[1]);
         let dt = (b.e - a.e) as f64 / 1000.0;
@@ -357,7 +377,10 @@ fn check_signal(moving: &[&Sample], out: &mut Vec<Reason>) {
     }
     // Real satellites sit at different elevations, so strengths spread out.
     // One transmitter imitating all of them gives nearly equal values.
-    let flat = moving.iter().filter(|p| p.sats >= 4 && p.cn0_sd < 0.8).count();
+    let flat = moving
+        .iter()
+        .filter(|p| p.sats >= 4 && p.cn0_sd < 0.8)
+        .count();
     if share(flat, moving.len()) > 0.6 {
         out.push(Reason::FlatSignal);
     }
@@ -379,7 +402,9 @@ fn rotation_matches(s: &[&Sample]) -> bool {
     let mut i = 0;
     while i + 6 < s.len() {
         let w = &s[i..i + 7];
-        let usable = w.iter().all(|p| p.spd > 3.0 && p.brg.is_some() && p.yaw.is_some())
+        let usable = w
+            .iter()
+            .all(|p| p.spd > 3.0 && p.brg.is_some() && p.yaw.is_some())
             && w[6].e - w[0].e < GAP_MS;
         if !usable {
             i += 1;
@@ -424,9 +449,17 @@ mod tests {
         let (mut lat, mut lng, mut spd, mut brg) = (-6.2000_f64, 106.8166_f64, 0.0_f32, 90.0_f32);
         (0..600)
             .map(|i| {
-                let target = if i % 120 < 12 { 0.0 } else { 12.0 + 5.0 * r.next() };
+                let target = if i % 120 < 12 {
+                    0.0
+                } else {
+                    12.0 + 5.0 * r.next()
+                };
                 spd += (target - spd).clamp(-3.0, 2.5);
-                let turn = if i % 60 >= 40 && i % 60 < 46 && spd > 3.0 { 15.0 } else { r.next() };
+                let turn = if i % 60 >= 40 && i % 60 < 46 && spd > 3.0 {
+                    15.0
+                } else {
+                    r.next()
+                };
                 brg = (brg + turn).rem_euclid(360.0);
                 let rad = (brg as f64).to_radians();
                 lat += spd as f64 * rad.cos() / 111_195.0;
@@ -469,7 +502,11 @@ mod tests {
     fn real_ride_is_verified() {
         let r = evaluate(&real_ride(), ctx());
         assert_eq!(r.verdict, Verdict::Verified, "{:?}", r.reasons);
-        assert!((4_500.0..8_500.0).contains(&r.distance_m), "{}", r.distance_m);
+        assert!(
+            (4_500.0..8_500.0).contains(&r.distance_m),
+            "{}",
+            r.distance_m
+        );
         assert!(r.max_speed_kmh < 75.0);
     }
 
@@ -488,7 +525,10 @@ mod tests {
             p.yaw = Some(0.0);
         }
         let r = reasons(&s, ctx());
-        assert!(r.contains(&Reason::NoVibration) && r.contains(&Reason::NoRotation), "{r:?}");
+        assert!(
+            r.contains(&Reason::NoVibration) && r.contains(&Reason::NoRotation),
+            "{r:?}"
+        );
     }
 
     #[test]
@@ -516,10 +556,16 @@ mod tests {
     #[test]
     fn sped_up_recording_is_rejected() {
         // Ten minutes of data uploaded after one minute on the server clock.
-        let c = Context { server_elapsed_ms: 60_000, ..ctx() };
+        let c = Context {
+            server_elapsed_ms: 60_000,
+            ..ctx()
+        };
         assert!(reasons(&real_ride(), c).contains(&Reason::TimeWarp));
         // Yesterday's recording.
-        let c = Context { server_start_ms: 1_790_000_000_000 + 86_400_000, ..ctx() };
+        let c = Context {
+            server_start_ms: 1_790_000_000_000 + 86_400_000,
+            ..ctx()
+        };
         assert!(reasons(&real_ride(), c).contains(&Reason::TimeWarp));
         // GNSS time running twice as fast as the phone clock.
         let mut s = real_ride();
@@ -540,20 +586,32 @@ mod tests {
         let mut s = real_ride();
         s.iter_mut().for_each(|p| p.cn0_sd = 0.2);
         let r = evaluate(&s, ctx());
-        assert_eq!((r.verdict, r.reasons), (Verdict::Suspicious, vec![Reason::FlatSignal]));
+        assert_eq!(
+            (r.verdict, r.reasons),
+            (Verdict::Suspicious, vec![Reason::FlatSignal])
+        );
     }
 
     #[test]
     fn replayed_and_tampered_rides_are_rejected() {
-        let c = Context { replay_ratio: 0.9, ..ctx() };
+        let c = Context {
+            replay_ratio: 0.9,
+            ..ctx()
+        };
         assert_eq!(reasons(&real_ride(), c), vec![Reason::Replay]);
-        let c = Context { chain_intact: false, ..ctx() };
+        let c = Context {
+            chain_intact: false,
+            ..ctx()
+        };
         assert_eq!(reasons(&real_ride(), c), vec![Reason::BrokenChain]);
     }
 
     #[test]
     fn unknown_device_is_unranked_not_accused() {
-        let c = Context { device_trusted: false, ..ctx() };
+        let c = Context {
+            device_trusted: false,
+            ..ctx()
+        };
         assert_eq!(evaluate(&real_ride(), c).verdict, Verdict::Unranked);
     }
 

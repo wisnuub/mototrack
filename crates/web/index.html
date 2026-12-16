@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MotoTrack</title>
+  <meta name="description" content="Peta live, intercom, dan Hall of Fame untuk grup riding.">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1215" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="/assets/icon-192.png">
+  <link rel="manifest" href="/assets/app.webmanifest">
+  <link rel="preload" href="/assets/fonts/overpass-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/vendor/maplibre-gl.css">
+  <link data-trunk rel="css" href="style.css">
+  <link data-trunk rel="copy-dir" href="assets">
+  <script>
+    // Before first paint, so a forced theme never flashes.
+    try { const t = JSON.parse(localStorage.getItem('moto.theme')); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <script src="/assets/vendor/maplibre-gl.js"></script>
+  <script data-trunk src="js/map.js"></script>
+  <script data-trunk src="js/voice.js"></script>
+  <link data-trunk rel="rust" data-wasm-opt="z" data-wasm-opt-params="--all-features">
+</head>
+<body></body>
+</html>

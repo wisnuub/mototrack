@@ -18,11 +18,12 @@ use tokio::{sync::mpsc, time::timeout};
 use uuid::Uuid;
 
 pub async fn upgrade(State(app): State<App>, ws: WebSocketUpgrade) -> Response {
-    ws.max_message_size(16 * 1024).on_upgrade(move |s| async move {
-        if let Err(e) = serve(app, s).await {
-            tracing::debug!("ws: {e:#}");
-        }
-    })
+    ws.max_message_size(16 * 1024)
+        .on_upgrade(move |s| async move {
+            if let Err(e) = serve(app, s).await {
+                tracing::debug!("ws: {e:#}");
+            }
+        })
 }
 
 fn encode(m: &ServerMsg) -> Message {
@@ -37,11 +38,26 @@ struct Peer {
 
 async fn authenticate(app: &App, ws: &mut WebSocket) -> anyhow::Result<Option<Peer>> {
     let nonce = hex::encode(rand::rng().random::<[u8; 16]>());
-    ws.send(encode(&ServerMsg::Hello { nonce: nonce.clone() })).await?;
+    ws.send(encode(&ServerMsg::Hello {
+        nonce: nonce.clone(),
+    }))
+    .await?;
     let first = timeout(Duration::from_secs(15), ws.recv()).await?;
-    let Some(Ok(Message::Text(t))) = first else { return Ok(None) };
-    let Ok(ClientMsg::Auth { token, kind, device, sig }) = serde_json::from_str(&t) else { return Ok(None) };
-    let Some(user) = auth::user_for_token(app, &token).await? else { return Ok(None) };
+    let Some(Ok(Message::Text(t))) = first else {
+        return Ok(None);
+    };
+    let Ok(ClientMsg::Auth {
+        token,
+        kind,
+        device,
+        sig,
+    }) = serde_json::from_str(&t)
+    else {
+        return Ok(None);
+    };
+    let Some(user) = auth::user_for_token(app, &token).await? else {
+        return Ok(None);
+    };
     let mut trusted = false;
     if kind == ClientKind::Device
         && let (Some(d), Some(sig)) = (device, sig)
@@ -50,8 +66,15 @@ async fn authenticate(app: &App, ws: &mut WebSocket) -> anyhow::Result<Option<Pe
     {
         trusted = d.trusted && attest::verify_signature(&d.key, nonce.as_bytes(), &sig);
     }
-    let name = auth::load_me(app, user).await.map_err(|_| anyhow::anyhow!("no profile"))?.name;
-    Ok(Some(Peer { user, name, trusted }))
+    let name = auth::load_me(app, user)
+        .await
+        .map_err(|_| anyhow::anyhow!("no profile"))?
+        .name;
+    Ok(Some(Peer {
+        user,
+        name,
+        trusted,
+    }))
 }
 
 /// Allows short bursts, then a steady rate.
@@ -64,7 +87,12 @@ struct Bucket {
 
 impl Bucket {
     fn new(rate: f64, max: f64) -> Self {
-        Self { tokens: max, rate, max, at: Instant::now() }
+        Self {
+            tokens: max,
+            rate,
+            max,
+            at: Instant::now(),
+        }
     }
     fn take(&mut self) -> bool {
         let now = Instant::now();
@@ -84,7 +112,8 @@ async fn serve(app: App, mut ws: WebSocket) -> anyhow::Result<()> {
         return Ok(());
     };
     let (mut out, mut inp) = ws.split();
-    out.send(encode(&ServerMsg::Ready { user: peer.user })).await?;
+    out.send(encode(&ServerMsg::Ready { user: peer.user }))
+        .await?;
 
     // About five seconds of audio. Beyond that a slow phone skips ahead.
     let (tx, mut rx) = mpsc::channel::<Message>(256);

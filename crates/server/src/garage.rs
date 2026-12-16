@@ -13,7 +13,9 @@ use moto_shared::api::{Bike, BikeSpec};
 use uuid::Uuid;
 
 pub fn router() -> Router<App> {
-    Router::new().route("/bikes", get(list).post(create)).route("/bikes/{id}", put(update).delete(remove))
+    Router::new()
+        .route("/bikes", get(list).post(create))
+        .route("/bikes/{id}", put(update).delete(remove))
 }
 
 #[derive(sqlx::FromRow)]
@@ -70,7 +72,9 @@ async fn list(State(app): State<App>, User(me): User) -> Result<Json<Vec<Bike>>>
 }
 
 fn optional(s: Option<String>, what: &str, max: usize) -> Result<Option<String>> {
-    s.filter(|s| !s.trim().is_empty()).map(|s| clean_name(&s, what, max)).transpose()
+    s.filter(|s| !s.trim().is_empty())
+        .map(|s| clean_name(&s, what, max))
+        .transpose()
 }
 
 fn check(mut b: BikeSpec) -> Result<BikeSpec> {
@@ -96,16 +100,20 @@ fn check(mut b: BikeSpec) -> Result<BikeSpec> {
 async fn save(app: &App, me: Uuid, id: Uuid, b: BikeSpec) -> Result<Json<Vec<Bike>>> {
     let b = check(b)?;
     let mut tx = app.db.begin().await?;
-    let others: i64 = sqlx::query_scalar("select count(*) from bikes where user_id = $1 and id <> $2")
-        .bind(me)
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let others: i64 =
+        sqlx::query_scalar("select count(*) from bikes where user_id = $1 and id <> $2")
+            .bind(me)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     if others >= 30 {
         return Err(bad("Garasi penuh, maksimal 30 motor"));
     }
     if b.main {
-        sqlx::query("update bikes set main = false where user_id = $1").bind(me).execute(&mut *tx).await?;
+        sqlx::query("update bikes set main = false where user_id = $1")
+            .bind(me)
+            .execute(&mut *tx)
+            .await?;
     }
     let done = sqlx::query(
         "insert into bikes (id, user_id, brand, model, year, cc, nickname, plate, odometer_km, oil_km, oil_every_km, main)
@@ -149,7 +157,11 @@ async fn ensure_main(tx: &mut sqlx::PgConnection, me: Uuid) -> Result<()> {
     Ok(())
 }
 
-async fn create(State(app): State<App>, User(me): User, Json(b): Json<BikeSpec>) -> Result<Json<Vec<Bike>>> {
+async fn create(
+    State(app): State<App>,
+    User(me): User,
+    Json(b): Json<BikeSpec>,
+) -> Result<Json<Vec<Bike>>> {
     save(&app, me, Uuid::new_v4(), b).await
 }
 
@@ -159,17 +171,30 @@ async fn update(
     Path(id): Path<Uuid>,
     Json(b): Json<BikeSpec>,
 ) -> Result<Json<Vec<Bike>>> {
-    let mine: bool = sqlx::query_scalar("select exists(select 1 from bikes where id = $1 and user_id = $2)")
-        .bind(id)
-        .bind(me)
-        .fetch_one(&app.db)
-        .await?;
-    if mine { save(&app, me, id, b).await } else { Err(not_found()) }
+    let mine: bool =
+        sqlx::query_scalar("select exists(select 1 from bikes where id = $1 and user_id = $2)")
+            .bind(id)
+            .bind(me)
+            .fetch_one(&app.db)
+            .await?;
+    if mine {
+        save(&app, me, id, b).await
+    } else {
+        Err(not_found())
+    }
 }
 
-async fn remove(State(app): State<App>, User(me): User, Path(id): Path<Uuid>) -> Result<StatusCode> {
+async fn remove(
+    State(app): State<App>,
+    User(me): User,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
     let mut tx = app.db.begin().await?;
-    sqlx::query("delete from bikes where id = $1 and user_id = $2").bind(id).bind(me).execute(&mut *tx).await?;
+    sqlx::query("delete from bikes where id = $1 and user_id = $2")
+        .bind(id)
+        .bind(me)
+        .execute(&mut *tx)
+        .await?;
     ensure_main(&mut tx, me).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

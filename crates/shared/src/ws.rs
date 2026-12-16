@@ -27,9 +27,13 @@ pub enum ClientMsg {
     Pos(LivePos),
     /// Stop sharing right now: the rider disappears from every group map.
     Hide,
-    VoiceJoin { group: Uuid },
+    VoiceJoin {
+        group: Uuid,
+    },
     VoiceLeave,
-    VoiceMute { muted: bool },
+    VoiceMute {
+        muted: bool,
+    },
     Ping,
 }
 
@@ -125,20 +129,41 @@ impl MessageKind {
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ServerMsg {
     /// First frame on every connection.
-    Hello { nonce: String },
-    Ready { user: Uuid },
+    Hello {
+        nonce: String,
+    },
+    Ready {
+        user: Uuid,
+    },
     AuthFailed,
     Pos(RiderPos),
-    Hidden { user: Uuid },
+    Hidden {
+        user: Uuid,
+    },
     Chat(ChatMessage),
     /// Full participant list of a group's voice room.
-    Voice { group: Uuid, peers: Vec<VoicePeer> },
+    Voice {
+        group: Uuid,
+        peers: Vec<VoicePeer>,
+    },
     /// Another device of the same account took over the intercom.
     VoiceKicked,
-    Sos { group: Uuid, user: Uuid, name: String, lat: Option<f64>, lng: Option<f64>, at: i64 },
-    SosEnd { group: Uuid, user: Uuid },
+    Sos {
+        group: Uuid,
+        user: Uuid,
+        name: String,
+        lat: Option<f64>,
+        lng: Option<f64>,
+        at: i64,
+    },
+    SosEnd {
+        group: Uuid,
+        user: Uuid,
+    },
     /// Membership, name or destination changed: refetch.
-    GroupChanged { group: Uuid },
+    GroupChanged {
+        group: Uuid,
+    },
     Pong,
 }
 
@@ -164,7 +189,11 @@ pub fn parse_voice_down(b: &[u8]) -> Option<(Uuid, u16, &[u8])> {
         return None;
     }
     let id = Uuid::from_slice(&b[..16]).ok()?;
-    Some((id, u16::from_le_bytes([b[16], b[17]]), &b[VOICE_DOWN_HEADER..]))
+    Some((
+        id,
+        u16::from_le_bytes([b[16], b[17]]),
+        &b[VOICE_DOWN_HEADER..],
+    ))
 }
 
 #[cfg(test)]

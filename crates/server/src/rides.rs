@@ -27,7 +27,10 @@ pub fn router() -> Router<App> {
         .route("/devices", get(devices).post(enroll))
         .route("/rides", get(list).post(start))
         .route("/rides/{id}", get(track).delete(remove))
-        .route("/rides/{id}/batches", post(batch).layer(DefaultBodyLimit::max(1 << 20)))
+        .route(
+            "/rides/{id}/batches",
+            post(batch).layer(DefaultBodyLimit::max(1 << 20)),
+        )
         .route("/rides/{id}/finish", post(finish))
 }
 
@@ -35,19 +38,29 @@ pub fn router() -> Router<App> {
 
 async fn challenge(State(app): State<App>, User(me): User) -> Result<Json<Challenge>> {
     let bytes: [u8; 32] = rand::rng().random();
-    sqlx::query("delete from challenges where user_id = $1 or created_at < now() - interval '1 hour'")
-        .bind(me)
-        .execute(&app.db)
-        .await?;
-    let id = sqlx::query_scalar("insert into challenges (user_id, bytes) values ($1, $2) returning id")
-        .bind(me)
-        .bind(&bytes[..])
-        .fetch_one(&app.db)
-        .await?;
-    Ok(Json(Challenge { id, challenge: hex::encode(bytes) }))
+    sqlx::query(
+        "delete from challenges where user_id = $1 or created_at < now() - interval '1 hour'",
+    )
+    .bind(me)
+    .execute(&app.db)
+    .await?;
+    let id =
+        sqlx::query_scalar("insert into challenges (user_id, bytes) values ($1, $2) returning id")
+            .bind(me)
+            .bind(&bytes[..])
+            .fetch_one(&app.db)
+            .await?;
+    Ok(Json(Challenge {
+        id,
+        challenge: hex::encode(bytes),
+    }))
 }
 
-async fn enroll(State(app): State<App>, User(me): User, Json(b): Json<Enroll>) -> Result<Json<DeviceStatus>> {
+async fn enroll(
+    State(app): State<App>,
+    User(me): User,
+    Json(b): Json<Enroll>,
+) -> Result<Json<DeviceStatus>> {
     let bytes: Option<Vec<u8>> = sqlx::query_scalar(
         "delete from challenges where id = $1 and user_id = $2
            and created_at > now() - interval '10 minutes' returning bytes",
@@ -68,7 +81,12 @@ async fn enroll(State(app): State<App>, User(me): User, Json(b): Json<Enroll>) -
         attest::revoked(&a.serials, &app.revoked.read().unwrap())
             .then_some("Sertifikat keamanan HP ini sudah dicabut Google")
     });
-    let model: String = b.model.chars().filter(|c| !c.is_control()).take(60).collect();
+    let model: String = b
+        .model
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(60)
+        .collect();
     let id = sqlx::query_scalar(
         "insert into devices (user_id, model, public_key, trusted, problem, serials)
          values ($1,$2,$3,$4,$5,$6) returning id",
@@ -82,7 +100,12 @@ async fn enroll(State(app): State<App>, User(me): User, Json(b): Json<Enroll>) -
     .fetch_one(&app.db)
     .await?;
     tracing::info!(%id, %model, ?problem, "device enrolled");
-    Ok(Json(DeviceStatus { id, model, trusted: problem.is_none(), problem: problem.map(Into::into) }))
+    Ok(Json(DeviceStatus {
+        id,
+        model,
+        trusted: problem.is_none(),
+        problem: problem.map(Into::into),
+    }))
 }
 
 async fn devices(State(app): State<App>, User(me): User) -> Result<Json<Vec<DeviceStatus>>> {
@@ -94,7 +117,12 @@ async fn devices(State(app): State<App>, User(me): User) -> Result<Json<Vec<Devi
     .await?;
     Ok(Json(
         rows.into_iter()
-            .map(|(id, model, trusted, problem)| DeviceStatus { id, model, trusted, problem })
+            .map(|(id, model, trusted, problem)| DeviceStatus {
+                id,
+                model,
+                trusted,
+                problem,
+            })
             .collect(),
     ))
 }
@@ -105,12 +133,13 @@ pub struct Device {
 }
 
 pub async fn device(app: &App, user: Uuid, id: Uuid) -> sqlx::Result<Option<Device>> {
-    let row: Option<(Vec<u8>, bool, Vec<String>)> =
-        sqlx::query_as("select public_key, trusted, serials from devices where id = $1 and user_id = $2")
-            .bind(id)
-            .bind(user)
-            .fetch_optional(&app.db)
-            .await?;
+    let row: Option<(Vec<u8>, bool, Vec<String>)> = sqlx::query_as(
+        "select public_key, trusted, serials from devices where id = $1 and user_id = $2",
+    )
+    .bind(id)
+    .bind(user)
+    .fetch_optional(&app.db)
+    .await?;
     Ok(row.map(|(key, trusted, serials)| Device {
         key,
         // Certificates can be revoked after enrolment.
@@ -120,12 +149,19 @@ pub async fn device(app: &App, user: Uuid, id: Uuid) -> sqlx::Result<Option<Devi
 
 // ---- Recording ----
 
-async fn start(State(app): State<App>, User(me): User, Json(b): Json<StartRide>) -> Result<Json<RideStarted>> {
+async fn start(
+    State(app): State<App>,
+    User(me): User,
+    Json(b): Json<StartRide>,
+) -> Result<Json<RideStarted>> {
     if let Some(d) = b.device
         && device(&app, me, d).await?.is_none()
     {
         // 410 tells the phone to enrol again.
-        return Err(Error::Client(StatusCode::GONE, "Perangkat belum terdaftar".into()));
+        return Err(Error::Client(
+            StatusCode::GONE,
+            "Perangkat belum terdaftar".into(),
+        ));
     }
     // A ride left open (dead battery, crash) is settled with what arrived.
     let open: Option<Uuid> =
@@ -186,11 +222,12 @@ async fn batch(
         return Err(bad("Format data salah"));
     }
     let hash = attest::sha256_hex(&body);
-    let last: Option<(i32, String)> =
-        sqlx::query_as("select seq, hash from ride_batches where ride_id = $1 order by seq desc limit 1")
-            .bind(id)
-            .fetch_optional(&app.db)
-            .await?;
+    let last: Option<(i32, String)> = sqlx::query_as(
+        "select seq, hash from ride_batches where ride_id = $1 order by seq desc limit 1",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
     let (next, prev) = match last {
         // The phone never saw our answer and sent it again.
         Some((seq, h)) if seq == b.seq && h == hash => return Ok(StatusCode::NO_CONTENT),
@@ -198,7 +235,10 @@ async fn batch(
         None => (0, seed),
     };
     if b.seq != next || b.prev != prev {
-        return Err(Error::Client(StatusCode::CONFLICT, "Urutan data tidak cocok".into()));
+        return Err(Error::Client(
+            StatusCode::CONFLICT,
+            "Urutan data tidak cocok".into(),
+        ));
     }
     if next > 10_000 {
         return Err(bad("Ride terlalu panjang"));
@@ -258,8 +298,11 @@ async fn settle(app: &App, me: Uuid, id: Uuid, expected: Option<i32>) -> Result<
         samples.extend(serde_json::from_slice::<RideBatch>(b)?.samples);
     }
 
-    let valid: Vec<(usize, &Sample)> =
-        samples.iter().enumerate().filter(|(_, s)| valid_latlng(s.lat, s.lng)).collect();
+    let valid: Vec<(usize, &Sample)> = samples
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| valid_latlng(s.lat, s.lng))
+        .collect();
     sqlx::query(
         "insert into ride_points (ride_id, i, lat, lng, moving)
          select $1, * from unnest($2::int[], $3::float8[], $4::float8[], $5::bool[])",
@@ -312,13 +355,18 @@ async fn settle(app: &App, me: Uuid, id: Uuid, expected: Option<i32>) -> Result<
     .execute(&mut *tx)
     .await?;
     if matches!(r.verdict, Verdict::Verified | Verdict::Unranked) {
-        sqlx::query("update bikes set odometer_km = odometer_km + round($2 / 1000)::int where id = $1")
-            .bind(ride.bike_id)
-            .bind(r.distance_m)
+        sqlx::query(
+            "update bikes set odometer_km = odometer_km + round($2 / 1000)::int where id = $1",
+        )
+        .bind(ride.bike_id)
+        .bind(r.distance_m)
+        .execute(&mut *tx)
+        .await?;
+        // Raw sensor data is only needed to investigate doubtful rides.
+        sqlx::query("delete from ride_batches where ride_id = $1")
+            .bind(id)
             .execute(&mut *tx)
             .await?;
-        // Raw sensor data is only needed to investigate doubtful rides.
-        sqlx::query("delete from ride_batches where ride_id = $1").bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     tracing::info!(ride = %id, verdict = r.verdict.as_str(), reasons = ?r.reasons, km = r.distance_m / 1000.0, "ride settled");
@@ -383,7 +431,11 @@ async fn list(State(app): State<App>, User(me): User) -> Result<Json<Vec<Ride>>>
     Ok(Json(rides(&app, me, None).await?))
 }
 
-async fn track(State(app): State<App>, User(me): User, Path(id): Path<Uuid>) -> Result<Json<RideTrack>> {
+async fn track(
+    State(app): State<App>,
+    User(me): User,
+    Path(id): Path<Uuid>,
+) -> Result<Json<RideTrack>> {
     let ride = load_ride(&app, me, id).await?;
     let pts: Vec<(f64, f64)> =
         sqlx::query_as("select lng, lat from ride_points where ride_id = $1 order by i")
@@ -402,7 +454,11 @@ async fn track(State(app): State<App>, User(me): User, Path(id): Path<Uuid>) -> 
     Ok(Json(RideTrack { ride, line }))
 }
 
-async fn remove(State(app): State<App>, User(me): User, Path(id): Path<Uuid>) -> Result<StatusCode> {
+async fn remove(
+    State(app): State<App>,
+    User(me): User,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
     sqlx::query("delete from rides where id = $1 and user_id = $2 and finished_at is not null")
         .bind(id)
         .bind(me)

@@ -20,11 +20,26 @@ fn genuine_locked_phone_is_trusted() {
 #[test]
 fn unlocked_emulated_or_patched_is_not() {
     for s in [
-        State { locked: false, ..Default::default() },
-        State { boot: 1, ..Default::default() },
-        State { level: 0, ..Default::default() },
-        State { signer: [8; 32], ..Default::default() },
-        State { package: "com.fake", ..Default::default() },
+        State {
+            locked: false,
+            ..Default::default()
+        },
+        State {
+            boot: 1,
+            ..Default::default()
+        },
+        State {
+            level: 0,
+            ..Default::default()
+        },
+        State {
+            signer: [8; 32],
+            ..Default::default()
+        },
+        State {
+            package: "com.fake",
+            ..Default::default()
+        },
     ] {
         assert!(problem(s).is_some());
     }

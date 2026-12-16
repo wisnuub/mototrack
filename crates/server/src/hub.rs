@@ -75,7 +75,11 @@ impl Inner {
             .get(&group)
             .into_iter()
             .flatten()
-            .map(|(u, t)| VoicePeer { user: *u, name: t.name.clone(), muted: t.muted })
+            .map(|(u, t)| VoicePeer {
+                user: *u,
+                name: t.name.clone(),
+                muted: t.muted,
+            })
             .collect();
         peers.sort_by(|a, b| a.name.cmp(&b.name));
         self.to_group(group, &text(&ServerMsg::Voice { group, peers }));
@@ -151,7 +155,10 @@ impl Hub {
     }
 
     pub fn is_member(&self, group: Uuid, user: Uuid) -> bool {
-        self.lock().groups.get(&group).is_some_and(|g| g.contains_key(&user))
+        self.lock()
+            .groups
+            .get(&group)
+            .is_some_and(|g| g.contains_key(&user))
     }
 
     pub fn send_group(&self, group: Uuid, m: &ServerMsg) {
@@ -170,7 +177,12 @@ impl Hub {
             let secs = ((now - p.at) as f64 / 1000.0).max(1.0);
             distance_m((p.pos.lat, p.pos.lng), (pos.lat, pos.lng)) > 110.0 * secs + 300.0
         });
-        let rp = RiderPos { user, pos, at: now, verified: trusted_device && !jumped };
+        let rp = RiderPos {
+            user,
+            pos,
+            at: now,
+            verified: trusted_device && !jumped,
+        };
         let m = text(&ServerMsg::Pos(rp.clone()));
         for u in s.audience(user) {
             s.to_user(u, &m);
@@ -198,12 +210,17 @@ impl Hub {
         if s.groups.get(&group)?.get(&user) != Some(&true) {
             return None;
         }
-        s.pos.get(&user).filter(|p| now - p.at < POS_TTL_MS).cloned()
+        s.pos
+            .get(&user)
+            .filter(|p| now - p.at < POS_TTL_MS)
+            .cloned()
     }
 
     pub fn voice_join(&self, conn: ConnId, group: Uuid, name: String) -> bool {
         let mut s = self.lock();
-        let Some(user) = s.conns.get(&conn).map(|c| c.user) else { return false };
+        let Some(user) = s.conns.get(&conn).map(|c| c.user) else {
+            return false;
+        };
         if !s.groups.get(&group).is_some_and(|g| g.contains_key(&user)) {
             return false;
         }
@@ -225,7 +242,14 @@ impl Hub {
         if room.len() >= ROOM_MAX && !room.contains_key(&user) {
             return false;
         }
-        room.insert(user, Talker { conn, name, muted: false });
+        room.insert(
+            user,
+            Talker {
+                conn,
+                name,
+                muted: false,
+            },
+        );
         s.announce_room(group);
         true
     }
@@ -238,7 +262,10 @@ impl Hub {
         let mut s = self.lock();
         let mut changed = None;
         for (g, room) in &mut s.rooms {
-            for t in room.values_mut().filter(|t| t.conn == conn && t.muted != muted) {
+            for t in room
+                .values_mut()
+                .filter(|t| t.conn == conn && t.muted != muted)
+            {
                 t.muted = muted;
                 changed = Some(*g);
             }
@@ -251,7 +278,11 @@ impl Hub {
     /// Sends the current participants of every room the user can see.
     pub fn send_rooms(&self, user: Uuid) {
         let s = self.lock();
-        for g in s.rooms.keys().filter(|g| s.groups.get(g).is_some_and(|m| m.contains_key(&user))) {
+        for g in s
+            .rooms
+            .keys()
+            .filter(|g| s.groups.get(g).is_some_and(|m| m.contains_key(&user)))
+        {
             s.announce_room(*g);
         }
     }
@@ -259,7 +290,9 @@ impl Hub {
     pub fn voice_frame(&self, conn: ConnId, frame: &[u8]) {
         let s = self.lock();
         for room in s.rooms.values() {
-            let Some((user, _)) = room.iter().find(|(_, t)| t.conn == conn && !t.muted) else { continue };
+            let Some((user, _)) = room.iter().find(|(_, t)| t.conn == conn && !t.muted) else {
+                continue;
+            };
             let m = Message::Binary(voice_down(*user, frame).into());
             for t in room.values().filter(|t| t.conn != conn) {
                 if let Some(c) = s.conns.get(&t.conn) {
@@ -279,10 +312,15 @@ mod tests {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
     fn has_pos(ms: &[Message]) -> bool {
-        ms.iter().any(|m| matches!(m, Message::Text(t) if t.contains(r#""t":"pos""#)))
+        ms.iter()
+            .any(|m| matches!(m, Message::Text(t) if t.contains(r#""t":"pos""#)))
     }
     fn at(lat: f64) -> LivePos {
-        LivePos { lat, lng: 106.8, ..Default::default() }
+        LivePos {
+            lat,
+            lng: 106.8,
+            ..Default::default()
+        }
     }
 
     struct World {
@@ -305,7 +343,17 @@ mod tests {
         let (tc, rc) = mpsc::channel(64);
         let (ca, cb) = (hub.connect(a, ta), hub.connect(b, tb));
         hub.connect(c, tc);
-        World { hub, group, a, b, ca, cb, ra, rb, rc }
+        World {
+            hub,
+            group,
+            a,
+            b,
+            ca,
+            cb,
+            ra,
+            rb,
+            rc,
+        }
     }
 
     #[test]
@@ -330,7 +378,15 @@ mod tests {
         let mut w = world(true);
         w.hub.update_pos(w.a, at(-6.2), true, 1000);
         recv(&mut w.rb);
-        assert!(!w.hub.update_pos(w.a, LivePos { mock: true, ..at(-8.0) }, true, 2000));
+        assert!(!w.hub.update_pos(
+            w.a,
+            LivePos {
+                mock: true,
+                ..at(-8.0)
+            },
+            true,
+            2000
+        ));
         assert!(!has_pos(&recv(&mut w.rb)));
         assert!(w.hub.last_pos(w.group, w.a, 2000).is_none());
     }
