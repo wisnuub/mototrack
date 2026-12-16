@@ -556,7 +556,7 @@ impl Core {
             v.mic = on;
         }
         // Five times a second is enough for the talking rings.
-        if self.ticks.fetch_add(1, Relaxed) % 10 == 0 {
+        if self.ticks.fetch_add(1, Relaxed).is_multiple_of(10) {
             self.changed();
         }
     }

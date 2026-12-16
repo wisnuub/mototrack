@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Builds web, Android app and server, then puts them live on this PC.
+# Run from an elevated Git Bash: tools/release.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+: "${TRUNK:=/e/Tools/trunk/trunk.exe}" "${JAVA_HOME:=E:/Tools/jdk-21.0.12.1+1}" "${ANDROID_HOME:=E:/Tools/android-sdk}"
+export JAVA_HOME ANDROID_HOME
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+
+(cd crates/web && "$TRUNK" build --release)
+(cd android && ./gradlew --console=plain -q assembleRelease)
+cargo build --release -p moto-server
+
+mkdir -p live
+rm -rf live/web.new
+cp -r dist live/web.new
+cp android/app/build/outputs/apk/release/app-release.apk live/web.new/mototrack.apk
+echo "{\"version\":\"$version\"}" > live/web.new/app.json
+nssm stop MotoTrackAPI || true
+rm -rf live/web.old
+[ -d live/web ] && mv live/web live/web.old
+mv live/web.new live/web
+cp target/release/moto-server.exe live/
+nssm start MotoTrackAPI
+sleep 3
+curl -fsS http://127.0.0.1:4000/api/health && echo " MotoTrack $version live"

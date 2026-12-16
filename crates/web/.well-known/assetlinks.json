@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "id.mototrack.app",
+      "sha256_cert_fingerprints": ["B3:C9:1F:C1:4B:0C:42:B3:EA:D2:18:7B:C0:57:90:C3:B5:1B:F1:09:D2:7F:99:1A:58:09:95:A8:ED:36:FD:EF"]
+    }
+  }
+]

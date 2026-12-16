@@ -271,7 +271,7 @@ mod tests {
 
     fn tone(amp: f32, from: usize, n: usize) -> Vec<i16> {
         (from..from + n)
-            .map(|i| (amp * (i as f32 * 440.0 * 6.2832 / 48_000.0).sin()) as i16)
+            .map(|i| (amp * (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin()) as i16)
             .collect()
     }
     fn rms(x: &[i16]) -> f32 {
