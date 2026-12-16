@@ -395,8 +395,14 @@ impl Core {
                 wait = 10;
                 self.work.notified().await;
             } else {
-                let _ = timeout(Duration::from_secs(wait), self.work.notified()).await;
-                wait = (wait * 2).min(300);
+                // New work must not count as a failed wait, or every batch sealed
+                // in a dead zone would push the next try further away.
+                let woken = timeout(Duration::from_secs(wait), self.work.notified()).await;
+                wait = if woken.is_ok() {
+                    10
+                } else {
+                    (wait * 2).min(300)
+                };
             }
         }
     }
