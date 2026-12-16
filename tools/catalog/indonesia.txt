@@ -1,0 +1,186 @@
+# Model yang dijual atau umum dipakai di Indonesia. Format: Model|cc|tipe, dipisah ";"
+# tipe: matic bebek sport naked trail adventure cruiser touring klasik listrik
+@Honda
+BeAT|110|matic; BeAT Street|110|matic; BeAT Pop|110|matic; BeAT FI|108|matic; BeAT Karbu|108|matic; Vario 110|108|matic; Vario 110 FI|108|matic; Vario 110 eSP|110|matic; Vario Techno 110|108|matic; Vario Techno 125|125|matic; Vario 125|125|matic; Vario 150|150|matic; Vario 160|157|matic; Scoopy|110|matic; Scoopy Karbu|108|matic; Scoopy FI|108|matic; Genio|110|matic; Spacy|110|matic; PCX 125|125|matic; PCX 150|150|matic; PCX 160|157|matic; PCX e:HEV|157|matic; ADV 150|150|matic; ADV 160|157|matic; ADV 350|330|matic; Forza 250|249|matic; Forza 350|330|matic; Stylo 160|157|matic; SH150i|150|matic; X-ADV|745|matic; EM1 e:|0|listrik; CUV e:|0|listrik; Icon e:|0|listrik; PCX Electric|0|listrik
+Revo 100|97|bebek; Absolute Revo|110|bebek; Revo FI|110|bebek; Revo X|110|bebek; Revo AT|110|bebek; Blade 110|110|bebek; Blade 125|125|bebek; Supra|97|bebek; Supra X 100|97|bebek; Supra X 125|125|bebek; Supra X 125 Helm In|125|bebek; Supra XX|97|bebek; Supra V|97|bebek; Supra Fit|97|bebek; Supra Fit New|97|bebek; Supra GTR 150|150|bebek; Kharisma 125|125|bebek; Kirana 125|125|bebek; Karisma X|125|bebek; Legenda|97|bebek; Legenda 2|97|bebek; Grand|97|bebek; Astrea 700|70|bebek; Astrea 800|86|bebek; Astrea Star|86|bebek; Astrea Prima|97|bebek; Astrea Grand|97|bebek; Astrea Impressa|97|bebek; Win 100|97|bebek; Sonic 125|125|bebek; Sonic 150R|150|bebek; CS1|125|bebek; Nova Dash|105|bebek; Nova Sonic|125|bebek; C70|70|bebek; Super Cub C125|124|bebek; CT125|124|bebek; ST125 Dax|124|bebek; Monkey|124|bebek; NSR 150 R|149|sport; NSR 150 RR|149|sport; NSR 150 SP|149|sport; LS 125|125|bebek
+CB100|99|klasik; CB125|122|klasik; CG 110|110|klasik; GL 100|97|klasik; GL Max|125|klasik; GL Max Neotech|125|klasik; GL Pro|145|klasik; GL Pro Neotech|156|klasik; Tiger 2000|196|naked; Tiger Revo|196|naked; MegaPro|156|naked; MegaPro FI|150|naked; New MegaPro|150|naked; Verza 150|150|naked; CB150 Verza|150|naked; CB150R StreetFire|150|naked; CB150X|150|adventure; CBR150R|150|sport; CBR250R|249|sport; CBR250RR|249|sport; CBR500R|471|sport; CBR600RR|599|sport; CBR650R|649|sport; CBR1000RR|999|sport; CBR1000RR-R Fireblade|999|sport; CB500X|471|adventure; NX500|471|adventure; CB500F|471|naked; CB500 Hornet|471|naked; CB650R|649|naked; CB750 Hornet|755|naked; CB1000 Hornet|1000|naked; XL750 Transalp|755|adventure; CB650F|649|naked; Rebel 300|286|cruiser; Rebel 500|471|cruiser; Rebel 1100|1083|cruiser; CRF150L|149|trail; CRF250L|249|trail; CRF250 Rally|249|adventure; CRF250R|249|trail; CRF450R|449|trail; CRF1100L Africa Twin|1084|adventure; CRF1000L Africa Twin|998|adventure; Gold Wing|1833|touring; GB350|348|klasik; CL500|471|klasik
+@Yamaha
+Mio|113|matic; Mio Sporty|113|matic; Mio Smile|113|matic; Mio Soul|113|matic; Mio J|113|matic; Mio GT|113|matic; Soul GT|113|matic; Soul GT 125|125|matic; Mio Fino|113|matic; Fino 125|125|matic; Mio M3 125|125|matic; Mio Z|125|matic; Mio S|125|matic; X-Ride 115|113|matic; X-Ride 125|125|matic; Gear 125|125|matic; Gear Ultima 125|125|matic; FreeGo 125|125|matic; Xeon 125|125|matic; Xeon RC|125|matic; Xeon GT 125|125|matic; Nouvo|113|matic; Nouvo Z|113|matic; Lexi 125|125|matic; LEXi LX 155|155|matic; Fazzio 125|125|matic; Grand Filano|125|matic; NMAX 155|155|matic; NMAX Neo|155|matic; NMAX Turbo|155|matic; Aerox 125 LC|125|matic; Aerox 155|155|matic; Aerox Alpha|155|matic; XMAX 250|250|matic; XMAX Connected|250|matic; TMAX DX|530|matic; TMAX 560|562|matic; E01|0|listrik; Neo's|0|listrik
+Alfa|102|bebek; Sigma|102|bebek; Force One|110|bebek; F1Z|110|bebek; F1ZR|110|bebek; Crypton|102|bebek; Vega|102|bebek; Vega R|102|bebek; Vega ZR|113|bebek; Vega RR|115|bebek; Vega Force|115|bebek; Jupiter|102|bebek; Jupiter Z|110|bebek; Jupiter Z1|115|bebek; Jupiter MX 135|135|bebek; Jupiter MX 150|150|bebek; MX King 150|150|bebek; Lagenda|115|bebek; Tiara 120|119|bebek; 125Z|124|bebek; V80|79|bebek; V75|73|bebek; Force 1|110|bebek; PG-1|114|bebek
+RX 100|98|klasik; RX-S|115|klasik; RX-K 135|132|klasik; RX King|132|klasik; RX-Z|133|klasik; RX Special|115|klasik; L2 Super|97|klasik; YB 100|97|klasik; DT 100|97|trail; TZM 150|147|sport; Touch|110|sport; Scorpio Z|223|naked; Scorpio 225|223|naked; Byson|153|naked; Byson FI|149|naked; V-Ixion|150|naked; V-Ixion Lightning|150|naked; Vixion R|155|naked; Vixion 155|155|naked; XSR 155|155|klasik; XSR 700|689|klasik; XSR 900|890|klasik; MT-15|155|naked; MT-25|250|naked; MT-07|689|naked; MT-09|890|naked; MT-09 SP|890|naked; MT-10|998|naked; YZF-R15|155|sport; YZF-R15M|155|sport; YZF-R25|250|sport; YZF-R3|321|sport; YZF-R6|599|sport; YZF-R7|689|sport; YZF-R9|890|sport; YZF-R1|998|sport; YZF-R1M|998|sport; WR155R|155|trail; WR250F|250|trail; WR250R|250|trail; YZ125|125|trail; YZ250F|250|trail; YZ450F|449|trail; Tenere 700|689|adventure; Super Tenere 1200|1199|adventure; Tracer 900|890|touring; Tracer 9 GT|890|touring; Niken|890|touring; Bolt|942|cruiser; VMAX|1679|cruiser
+@Suzuki
+Spin 125|125|matic; Skydrive 125|125|matic; Skywave 125|125|matic; Hayate 125|125|matic; Nex|113|matic; Nex II|113|matic; Nex Crossover|113|matic; Let's|113|matic; Address 110|113|matic; Address FI|113|matic; Address Playful|113|matic; Avenis 125|125|matic; Burgman Street 125EX|125|matic; Burgman 200|200|matic; Burgman 400|400|matic
+Tornado GS|110|bebek; Tornado GX|110|bebek; Crystal|110|bebek; Shogun 110|110|bebek; Shogun 125|125|bebek; Shogun R 125|125|bebek; Shogun Axelo 125|125|bebek; Axelo 125|125|bebek; Smash 110|110|bebek; Smash Titan 115|113|bebek; Smash FI|113|bebek; Arashi 125|125|bebek; RC 80|79|bebek; RC 100|98|bebek; RC 100 Bravo|98|bebek; FR 70|69|bebek; FR 80|79|bebek; Satria 120 S|120|bebek; Satria 120 R|120|bebek; Satria RU 120|120|bebek; Satria F150|147|bebek; Satria F150 FI|147|bebek; Satria Pro|147|bebek; Raider R150|147|bebek
+A100|98|klasik; GP 100|98|klasik; TS 125|123|trail; RGR 150|147|sport; GSX 150 Bandit|147|naked; GSX-R150|147|sport; GSX-S150|147|naked; GSX-S150 Touring|147|touring; Thunder 125|124|naked; Thunder 250|249|naked; Inazuma 250|248|naked; Intruder 150|155|cruiser; Gixxer SF 250|249|sport; Gixxer 250|249|naked; V-Strom 250SX|249|adventure; V-Strom 250|248|adventure; V-Strom 650|645|adventure; V-Strom 800DE|776|adventure; V-Strom 1050|1037|adventure; SV650|645|naked; GSX-8S|776|naked; GSX-8R|776|sport; GSX-S750|749|naked; GSX-S1000|999|naked; GSX-S1000GT|999|touring; GSX-R600|599|sport; GSX-R750|750|sport; GSX-R1000|999|sport; GSX-R1000R|999|sport; Hayabusa|1340|sport; Katana|999|naked; RM-Z250|249|trail; RM-Z450|449|trail; DR200|199|trail; e-Access|0|listrik
+@Kawasaki
+Kaze|112|bebek; Kaze R|112|bebek; Blitz|112|bebek; Blitz R|112|bebek; Blitz Joy|112|bebek; ZX130|130|bebek; Edge|112|bebek; Athlete|125|bebek; Athlete Pro|125|bebek; KR150|149|sport; Binter Merzy KZ200|198|klasik; Binter AR125|123|sport; Binter GTO|120|klasik; Eliminator 175|175|cruiser; Eliminator 250|249|cruiser; Eliminator 450|451|cruiser
+Ninja 150 R|149|naked; Ninja 150 RR|149|sport; Ninja 150 L|149|naked; Ninja 150 SS|149|naked; Ninja 250 Karbu|249|sport; Ninja 250|249|sport; Ninja 250 FI|249|sport; Ninja 250 RR Mono|249|sport; Ninja 250SL|249|sport; Ninja ZX-25R|249|sport; Ninja ZX-25RR|249|sport; Ninja 300|296|sport; Ninja 400|399|sport; Ninja 500|451|sport; Ninja ZX-4R|399|sport; Ninja ZX-4RR|399|sport; Ninja 650|649|sport; Ninja ZX-6R|636|sport; Ninja ZX-10R|998|sport; Ninja ZX-10RR|998|sport; Ninja ZX-14R|1441|sport; Ninja 1000SX|1043|touring; Ninja 1100SX|1099|touring; Ninja H2|998|sport; Ninja H2R|998|sport; Ninja H2 SX|998|touring; Ninja e-1|0|listrik; Z e-1|0|listrik; Ninja 7 Hybrid|451|sport
+Z125 Pro|125|naked; Z250|249|naked; Z250SL|249|naked; Z400|399|naked; Z500|451|naked; Z650|649|naked; Z650RS|649|klasik; Z800|806|naked; Z900|948|naked; Z900RS|948|klasik; Z1000|1043|naked; Z H2|998|naked; W175|177|klasik; W175 TR|177|klasik; W175 Cafe|177|klasik; W230|233|klasik; W250|249|klasik; W800|773|klasik; Estrella 250|249|klasik; Meguro S1|233|klasik; Pulsar 200NS|199|naked; D-Tracker 150|144|trail; D-Tracker 250|249|trail; D-Tracker X|249|trail; KLX 110|112|trail; KLX 140|144|trail; KLX 150|144|trail; KLX 150S|144|trail; KLX 150L|144|trail; KLX 150BF|144|trail; KLX 150SE|144|trail; KLX 230|233|trail; KLX 230R|233|trail; KLX 230SM|233|trail; KLX 230 Sherpa|233|trail; KLX 250|249|trail; KX 65|65|trail; KX 85|84|trail; KX 250|249|trail; KX 450|449|trail; Stockman|233|trail; Versys-X 250|249|adventure; Versys 650|649|adventure; Versys 1000|1043|adventure; KLE500|451|adventure; KLR650|652|adventure; Vulcan S|649|cruiser; Vulcan 900|903|cruiser
+@Vespa
+PX 150|150|klasik; PX 200|198|klasik; PTS 100|97|klasik; P150X|150|klasik; P150S|150|klasik; Exclusive 2|150|klasik; Excel 150|150|klasik; Corsa 125|125|klasik; Super 150|150|klasik; Sprint 150 Klasik|150|klasik; Rally 200|198|klasik; VBB 150|150|klasik; GS 150|146|klasik; 50 Special|50|klasik; S 125|125|matic; LX 125|125|matic; LX 150|155|matic; LXV 150|155|matic; S 150|155|matic; LX 125 i-get|125|matic; Primavera 150|155|matic; Primavera S 150|155|matic; Primavera Batik|155|matic; Sprint 150|155|matic; Sprint S 150|155|matic; 946|155|matic; GT 200|198|matic; GTS 150|155|matic; GTS 250|244|matic; GTS 300|278|matic; GTS Super 150|155|matic; GTS Super Tech 300|278|matic; GTS Super Sport 300|278|matic; GTV 300|278|matic; Sei Giorni|278|matic; Elettrica|0|listrik
+@Piaggio
+Liberty 100|96|matic; Liberty 150|155|matic; Medley 150|155|matic; Zip 100|96|matic; Fly 125|125|matic; X-Evo 250|244|matic; MP3 250|244|matic; MP3 500|493|matic; Beverly 300|278|matic; Beverly 400|399|matic; Typhoon 125|125|matic; 1|0|listrik
+@TVS
+Neo|110|bebek; Neo X3i|110|bebek; Rockz|125|bebek; Tormax 150|147|bebek; Dazz|110|matic; XL 100|100|bebek; Ntorq 125|125|matic; Callisto 110|110|matic; Callisto 125|125|matic; Apache RTR 160|160|naked; Apache RTR 160 4V|160|naked; Apache RTR 180|177|naked; Apache RTR 200 4V|198|naked; Apache RR 310|312|sport; Apache RTR 310|312|naked; Max 125|125|naked; Ronin 225|226|klasik; iQube|0|listrik
+@Bajaj
+Pulsar 135LS|134|naked; Pulsar 180|178|naked; Pulsar 180 DTS-i|178|naked; Pulsar 200|199|naked; Pulsar 200NS|199|naked; Pulsar 220|220|naked; Pulsar NS160|160|naked; Pulsar N160|165|naked; Pulsar N250|249|naked; Pulsar NS400Z|373|naked; Pulsar RS200|199|sport; XCD 125|125|naked; Discover 125|125|naked; Platina 100|102|bebek; Avenger 220|220|cruiser; Dominar 250|249|touring; Dominar 400|373|touring; Chetak|0|listrik
+@Benelli
+Panarea 125|125|matic; Caffenero 150|150|matic; Zafferano 250|250|matic; TNT 135|135|naked; TNT 249S|249|naked; TNT 25|249|naked; TNT 250|249|naked; TNT 300|300|naked; TNT 600|600|naked; TNT 899|899|naked; TNT 1130|1131|naked; BN 251|249|naked; 302S|300|naked; 302R|300|sport; 502C|500|cruiser; 752S|754|naked; Leoncino 250|249|klasik; Leoncino 500|500|klasik; Leoncino 800|754|klasik; Imperiale 400|374|klasik; Motobi 152|150|klasik; Motobi 200 Evo|197|klasik; Patagonian Eagle 250|249|cruiser; TRK 251|249|adventure; TRK 502|500|adventure; TRK 502X|500|adventure; TRK 702|698|adventure
+@KTM
+Duke 125|125|naked; Duke 200|200|naked; Duke 250|249|naked; Duke 390|399|naked; 690 Duke|693|naked; 790 Duke|799|naked; 890 Duke R|889|naked; 990 Duke|947|naked; 1290 Super Duke R|1301|naked; 1390 Super Duke R|1350|naked; RC 125|125|sport; RC 200|200|sport; RC 250|249|sport; RC 390|373|sport; RC 8C|889|sport; 250 Adventure|249|adventure; 390 Adventure|373|adventure; 790 Adventure|799|adventure; 890 Adventure R|889|adventure; 1290 Super Adventure S|1301|adventure; 85 SX|85|trail; 125 SX|125|trail; 250 SX-F|250|trail; 350 EXC-F|350|trail; 250 EXC-F|250|trail; 300 EXC|293|trail; 500 EXC-F|511|trail; Freeride E-XC|0|listrik
+@Royal Enfield
+Bullet 350|349|klasik; Bullet 500|499|klasik; Classic 350|349|klasik; Classic 500|499|klasik; Classic 650|648|klasik; Continental GT 535|535|klasik; Continental GT 650|648|klasik; Interceptor 650|648|klasik; Himalayan|411|adventure; Himalayan 450|452|adventure; Scram 411|411|trail; Guerrilla 450|452|naked; Hunter 350|349|klasik; Goan Classic 350|349|klasik; Meteor 350|349|cruiser; Super Meteor 650|648|cruiser; Shotgun 650|648|cruiser; Bear 650|648|trail; Thunderbird 350|346|cruiser; Flying Flea C6|0|listrik
+@Viar
+Star NX|110|bebek; Star X 125|125|bebek; Star Z|110|bebek; Caraka 125|125|bebek; Vior 110|110|matic; Cross X 100|100|trail; Cross X 150|150|trail; Cross X 200 GT|200|trail; Cross X 250 ES|250|trail; Cross X 250 EC|250|trail; Vortex 250|250|adventure; VX 250|250|trail; VXT 125|125|trail; Vintech 200|200|klasik; Karya 150|150|bebek; Karya 200|200|bebek; Karya 300|300|bebek; Q1|0|listrik; N1|0|listrik; N2|0|listrik; New Q1|0|listrik; Akasha|0|listrik; Uniq|0|listrik
+@Kymco
+Easy 100|100|matic; Trend 125|125|matic; Metica 125|125|matic; Free EX|125|matic; Free LX|125|matic; Like 150|150|matic; GP 125|125|matic; X-Town 250|250|matic; X-Town 300|276|matic; Downtown 250|249|matic; Downtown 350|321|matic; Xciting 400|400|matic; AK 550|550|matic; K-Pipe 125|124|bebek; People S 250|249|matic; Dink 250|249|matic
+@SYM
+Jet Power|125|matic; Jet 14|125|matic; Jet X 150|150|matic; Symphony ST 200|169|matic; Cruisym 300|278|matic; Joymax 250|249|matic; Maxsym 400|399|matic; ADX 300|278|matic; NH T 200|183|adventure; Wolf 125|125|naked; Orbit|125|matic
+@CFMoto
+150NK|150|naked; 250NK|249|naked; 300NK|292|naked; 400NK|400|naked; 450NK|449|naked; 650NK|649|naked; 700CL-X|693|klasik; 800NK|799|naked; 250SR|249|sport; 450SR|449|sport; 450SR-S|449|sport; 675SR-R|675|sport; 250CL-X|249|klasik; 250CL-C|249|cruiser; 450CL-C|449|cruiser; 400GT|400|touring; 650GT|649|touring; 450MT|449|adventure; 650MT|649|adventure; 800MT|799|adventure; Papio|126|naked; Papio SS|126|sport
+@Minerva
+Megelli 150R|150|sport; Megelli 250R|249|sport; Megelli 250RV|249|sport; R150|150|sport; R150 VX|150|sport; RX 150|150|sport; GTR 150|150|naked; MXT|150|trail
+@Happy
+City|110|bebek; Cross 100|100|trail; Z ONE 110|110|bebek; Smart 110|110|bebek; Arrow|150|naked
+@Jialing
+JH 100|97|bebek; JH 110|110|bebek; JH 125|125|naked
+@Kaisar
+Ruby 100|100|bebek; Ruby 125|125|bebek; Triseda|150|bebek; Triseda 200|200|bebek; Skyhawk|125|bebek
+@Kanzen
+Taurus 110|110|bebek; Taurus 125|125|bebek; Ultima|125|bebek; Kanz 125|125|bebek
+@Nozomi
+Rajawali|150|bebek; Cargo 200|200|bebek
+@GasGas
+EC 250F|250|trail; EC 350F|350|trail; EC 300|293|trail; MC 125|125|trail; MC 250F|250|trail; MC 450F|450|trail; ES 700|693|trail; SM 700|693|naked
+@Cleveland CycleWerks
+Ace 250|229|klasik; Ace Scrambler|229|klasik; Misfit 250|229|klasik; Heist 250|229|cruiser; FXx|229|trail; Hooligun|229|naked
+@Italjet
+Dragster 125|125|matic; Dragster 200|181|matic; Dragster 300|278|matic; Dragster 459|449|matic; Dragster 700|692|matic; Formula 50|50|matic
+@Lambretta
+V125 Special|125|matic; V200 Special|169|matic; X200|187|matic; X300|275|matic; G350|330|matic; J200|174|matic; Li 150|148|klasik; LI 125|123|klasik; SX 200|198|klasik; GP 200|198|klasik; TV 175|175|klasik; DL 150|148|klasik
+@Scomadi
+TL 125|125|matic; TL 200|181|matic; TT 125|125|matic; TT 200i|181|matic; Technica 125|125|matic; Technica 200i|181|matic
+@Royal Alloy
+GT 125|125|matic; GT 150|150|matic; GP 150|150|matic; GP 200|181|matic; GP 250S|244|matic; GP 300S|278|matic; TG 125|125|matic; TG 300S|278|matic; JPS|278|matic
+@Peugeot
+Django 125|125|matic; Django 150|150|matic; Speedfight 125|125|matic; Tweet 150|151|matic; Metropolis 400|400|matic; XP400|400|matic; Pulsion 125|125|matic; Pulsion 250|244|matic
+@Keeway
+RKS 125|125|naked; RKV 200|197|naked; V302C|298|cruiser; Superlight 200|197|cruiser; K-Light 202|197|cruiser; Vieste 300|278|matic; Sixties 300i|278|matic; SR 250|223|klasik
+@QJMotor
+SRC 250|249|klasik; SRK 250|249|naked; SRK 400|400|naked; SRK 600|600|naked; SRK 700|698|naked; SRK 800RR|778|sport; SRV 250|249|cruiser; SRV 300|296|cruiser; SRT 550|554|adventure; SRT 700|698|adventure; Fort 250|249|matic; Fortress 300|278|matic
+@Zontes
+ZT310-R|312|naked; ZT310-X|312|sport; ZT310-T|312|adventure; ZT310-V|312|cruiser; 350E|349|matic; 350D|349|matic; 368G|368|matic; 703F|699|adventure
+@SM Sport
+SM3|150|matic; V16|250|cruiser; GV250|250|cruiser; Classic 250|250|klasik
+@Brixton
+Cromwell 125|125|klasik; Cromwell 1200|1222|klasik; Crossfire 125|125|naked; Crossfire 250|249|naked; Crossfire 500|486|naked; Felsberg 125|125|klasik; Felsberg 250|249|klasik; Sunray 125|125|klasik; Storr 500|486|adventure; Rayburn 125|125|klasik
+@Husqvarna
+Svartpilen 200|200|naked; Svartpilen 250|249|naked; Svartpilen 401|399|naked; Svartpilen 701|693|naked; Svartpilen 801|799|naked; Vitpilen 250|249|naked; Vitpilen 401|399|naked; Vitpilen 701|693|naked; Vitpilen 801|799|naked; Norden 901|889|adventure; 701 Enduro|693|trail; 701 Supermoto|693|trail; FE 250|250|trail; FE 350|350|trail; FC 250|250|trail; FC 450|450|trail; TC 125|125|trail; TE 300|293|trail
+@BMW
+G 310 R|313|naked; G 310 RR|313|sport; G 310 GS|313|adventure; C 400 X|350|matic; C 400 GT|350|matic; CE 04|0|listrik; CE 02|0|listrik; F 750 GS|853|adventure; F 800 GS|895|adventure; F 850 GS|853|adventure; F 900 GS|895|adventure; F 900 R|895|naked; F 900 XR|895|touring; R 1200 GS|1170|adventure; R 1250 GS|1254|adventure; R 1250 GS Adventure|1254|adventure; R 1300 GS|1300|adventure; R 1250 RT|1254|touring; R nineT|1170|klasik; R 12 nineT|1170|klasik; R 12|1170|cruiser; R 18|1802|cruiser; K 1600 GTL|1649|touring; K 1600 B|1649|touring; S 1000 R|999|naked; S 1000 RR|999|sport; S 1000 XR|999|touring; M 1000 RR|999|sport; M 1000 R|999|naked; M 1000 XR|999|touring; R 25/3|245|klasik; R 26|245|klasik; R 27|245|klasik; R 80|797|klasik
+@Ducati
+Scrambler Icon|803|klasik; Scrambler Full Throttle|803|klasik; Scrambler Nightshift|803|klasik; Scrambler Sixty2|399|klasik; Scrambler 1100|1079|klasik; Monster 795|803|naked; Monster 796|803|naked; Monster 797|803|naked; Monster 821|821|naked; Monster|937|naked; Monster SP|937|naked; Monster 1200|1198|naked; Streetfighter V2|955|naked; Streetfighter V4|1103|naked; Panigale 899|898|sport; Panigale 959|955|sport; Panigale V2|955|sport; Panigale V4|1103|sport; Panigale V4 S|1103|sport; Panigale V4 R|998|sport; 1299 Panigale|1285|sport; SuperSport 950|937|sport; Hypermotard 698 Mono|659|naked; Hypermotard 950|937|naked; Multistrada V2|937|adventure; Multistrada V4|1158|adventure; Multistrada V4 S|1158|adventure; DesertX|937|adventure; Diavel 1260|1262|cruiser; Diavel V4|1158|cruiser; XDiavel|1262|cruiser; V21L|0|listrik
+@Triumph
+Speed 400|398|klasik; Scrambler 400 X|398|klasik; Scrambler 400 XC|398|klasik; Thruxton 400|398|klasik; Street Twin|900|klasik; Speed Twin 900|900|klasik; Speed Twin 1200|1200|klasik; Street Scrambler|900|klasik; Scrambler 900|900|klasik; Scrambler 1200|1200|klasik; Bonneville T100|900|klasik; Bonneville T120|1200|klasik; Bonneville Bobber|1200|cruiser; Bonneville Speedmaster|1200|cruiser; Thruxton R|1200|klasik; Thruxton RS|1200|klasik; Trident 660|660|naked; Daytona 660|660|sport; Street Triple R|765|naked; Street Triple RS|765|naked; Speed Triple 1200 RS|1160|naked; Speed Triple 1200 RR|1160|sport; Tiger Sport 660|660|touring; Tiger Sport 800|798|touring; Tiger 900 GT|888|adventure; Tiger 900 Rally Pro|888|adventure; Tiger 1200|1160|adventure; Rocket 3 R|2458|cruiser; Rocket 3 GT|2458|cruiser; Rocket 3 Storm|2458|cruiser
+@Harley-Davidson
+Street 500|494|cruiser; Street 750|749|cruiser; X 350|353|naked; X 500|500|naked; Iron 883|883|cruiser; SuperLow 883|883|cruiser; Forty-Eight|1202|cruiser; Seventy-Two|1202|cruiser; Iron 1200|1202|cruiser; Roadster 1200|1202|cruiser; Nightster|975|cruiser; Nightster Special|975|cruiser; Sportster S|1252|cruiser; Street Bob 114|1868|cruiser; Softail Standard|1746|cruiser; Softail Slim|1746|cruiser; Fat Bob 114|1868|cruiser; Fat Boy 114|1868|cruiser; Breakout|1923|cruiser; Low Rider S|1923|cruiser; Low Rider ST|1923|touring; Heritage Classic 114|1868|touring; Sport Glide|1746|touring; Road King|1746|touring; Road King Special|1868|touring; Street Glide|1923|touring; Street Glide Special|1868|touring; Road Glide|1923|touring; Road Glide Limited|1868|touring; Electra Glide|1690|touring; Ultra Limited|1868|touring; CVO Street Glide|1977|touring; CVO Road Glide|1977|touring; V-Rod|1247|cruiser; Night Rod Special|1247|cruiser; Pan America 1250|1252|adventure; Pan America 1250 Special|1252|adventure; WLA|740|klasik; Tri Glide Ultra|1868|touring
+@Aprilia
+SR GT 200|174|matic; SR Max 250|244|matic; SXR 160|160|matic; RS 125|125|sport; RS 250|249|sport; RS 457|457|sport; RS 660|659|sport; Tuono 125|125|naked; Tuono 457|457|naked; Tuono 660|659|naked; Tuono V4|1077|naked; RSV4|1099|sport; RSV4 Factory|1099|sport; Shiver 900|896|naked; Dorsoduro 900|896|naked; Tuareg 660|659|adventure; Tuareg 457|457|adventure; RX 125|125|trail; Caponord 1200|1197|touring
+@Moto Guzzi
+V7|853|klasik; V7 Stone|853|klasik; V7 Special|853|klasik; V7 Racer|744|klasik; V9 Bobber|853|cruiser; V9 Roamer|853|cruiser; V85 TT|853|adventure; V85 Strada|853|touring; V100 Mandello|1042|touring; Stelvio|1042|adventure; California 1400|1380|cruiser; Audace|1380|cruiser; Griso 1200|1151|naked
+@MV Agusta
+F3 675|675|sport; F3 800|798|sport; F3 RR|798|sport; F4|998|sport; F4 RR|998|sport; Brutale 675|675|naked; Brutale 800|798|naked; Brutale 800 RR|798|naked; Brutale 1000 RR|998|naked; Dragster 800|798|naked; Dragster RR|798|naked; Rivale 800|798|naked; Superveloce 800|798|klasik; Turismo Veloce|798|touring; Rush 1000|998|naked; Enduro Veloce|931|adventure
+@Indian
+Scout|1250|cruiser; Scout Bobber|1250|cruiser; Scout Sixty|999|cruiser; 101 Scout|1250|cruiser; Chief|1811|cruiser; Chief Dark Horse|1890|cruiser; Chief Bobber|1811|cruiser; Super Chief|1811|cruiser; Chieftain|1890|touring; Springfield|1811|touring; Roadmaster|1890|touring; Challenger|1768|touring; Pursuit|1768|touring; FTR 1200|1203|naked
+@Gesits
+G1|0|listrik; Raya|0|listrik; Raya E|0|listrik; GV1|0|listrik
+@Alva
+One|0|listrik; One XP|0|listrik; Cervo|0|listrik; Cervo Q|0|listrik; Cervo X|0|listrik; N3|0|listrik; N3 Next Gen|0|listrik
+@Polytron
+Evo Electric|0|listrik; Fox-R|0|listrik; Fox-S|0|listrik; Fox 200|0|listrik; Fox 350|0|listrik; Fox 500|0|listrik; T-Rex|0|listrik
+@United
+T1800|0|listrik; TX1800|0|listrik; TX3000|0|listrik; MX1200|0|listrik; RX6000|0|listrik; Avand|0|listrik
+@Volta
+401|0|listrik; 402|0|listrik; 403|0|listrik; Virgo|0|listrik; Mandala|0|listrik; Patriot|0|listrik
+@Selis
+E-Max|0|listrik; Agats|0|listrik; Go Plus|0|listrik; Neo Scootic|0|listrik; Eagle Prix|0|listrik; Butterfly|0|listrik; Everest|0|listrik
+@Smoot
+Tempur|0|listrik; Zuzu|0|listrik
+@Electrum
+H1|0|listrik; H3|0|listrik; H3i|0|listrik; H5|0|listrik
+@Yadea
+T9|0|listrik; E8S Pro|0|listrik; G6|0|listrik; V002|0|listrik; Velax|0|listrik; Osta|0|listrik; Luna|0|listrik
+@Uwinfly
+T3|0|listrik; T3 Pro|0|listrik; N9|0|listrik; N9 Pro|0|listrik; Dragonfly D60|0|listrik; DF7|0|listrik; C70|0|listrik; M100|0|listrik
+@NIU
+NQi|0|listrik; NQi GTS|0|listrik; MQi+|0|listrik; MQi GT|0|listrik; UQi|0|listrik; Gova 03|0|listrik; RQi|0|listrik
+@Savart
+S-1P|0|listrik; EV Komodo|0|listrik
+@Tangkas
+X7|0|listrik; P7|0|listrik; V8|0|listrik; T9|0|listrik
+@Indomobil eMotor
+Adora|0|listrik; Sprinto|0|listrik; Tyranno|0|listrik; Arjuna|0|listrik
+@VinFast
+Klara S|0|listrik; Feliz S|0|listrik; Evo200|0|listrik; Vento S|0|listrik; Theon S|0|listrik
+@Kove
+450 Rally|449|trail; 450RR|443|sport; 800X|799|adventure; 500X|471|adventure; 321R|322|sport
+@Voge
+300AC|292|klasik; 500AC|471|klasik; 500R|471|naked; DS 525X|494|adventure; DS 900X|895|adventure; SR4 Max|350|matic
+@Hero
+Splendor|97|bebek; Xpulse 200|200|trail; Xtreme 160R|163|naked; Karizma XMR|210|sport; Mavrick 440|440|klasik; Vida V1|0|listrik
+@Modenas
+Kriss 110|111|bebek; Kriss MR2|111|bebek; Dinamik 120|119|bebek; GT128|125|bebek; Jaguh 175|175|cruiser; Pulsar NS200|199|naked; Dominar D400|373|touring; Karisma 125|125|matic; Elegan 250|250|matic
+@Hyosung
+GV125 Aquila|125|cruiser; GV250 Aquila|249|cruiser; GV300S|296|cruiser; GV650 Aquila|647|cruiser; GT250R|249|sport; GT650R|647|sport; GD250N|249|naked
+@Mash
+Seventy Five 125|125|klasik; Five Hundred|397|klasik; Two Fifty|223|klasik; Cafe Racer|397|klasik
+@FB Mondial
+HPS 125|125|klasik; HPS 300|249|klasik; SMX 125|125|trail; Piega 125|125|sport; Flat Track 125|125|klasik
+@Bimota
+Tesi H2|998|sport; KB4|1043|sport; BX450|449|trail; Tera|998|adventure; DB7|1099|sport
+@Norton
+Commando 961|961|klasik; V4SV|1200|sport; V4CR|1200|naked; Atlas|650|klasik; Dominator|961|klasik
+@BSA
+Gold Star 650|652|klasik; Bantam 350|334|klasik; Scrambler 650|652|klasik; M20|496|klasik; B31|348|klasik; A65|654|klasik
+@Jawa
+42|294|klasik; 350|334|klasik; Perak|334|cruiser; 250|249|klasik
+@Yezdi
+Roadster|334|klasik; Scrambler|334|klasik; Adventure|334|adventure
+@Zero
+S|0|listrik; SR/F|0|listrik; SR/S|0|listrik; DS|0|listrik; DSR/X|0|listrik; FX|0|listrik; FXE|0|listrik
+@LiveWire
+One|0|listrik; S2 Del Mar|0|listrik; S2 Mulholland|0|listrik; S2 Alpinista|0|listrik
+@Energica
+Ego|0|listrik; Eva Ribelle|0|listrik; EsseEsse9|0|listrik; Experia|0|listrik
+@Ural
+Gear Up|749|klasik; CT|749|klasik; M70|749|klasik
+@Beta
+RR 125|125|trail; RR 300|293|trail; RR 390|385|trail; Xtrainer 300|293|trail; Alp 200|199|trail
+@Sherco
+250 SEF|248|trail; 300 SEF|303|trail; 300 SE|293|trail; 125 SE|124|trail
+@Fantic
+Caballero 125|125|klasik; Caballero 500|449|klasik; Caballero 700|689|klasik; XEF 250|250|trail; XMF 125|125|trail
+@SWM
+RS 300 R|298|trail; RS 500 R|501|trail; Superdual X|600|adventure; Gran Milano|445|klasik; Six Days|445|klasik
+@Moto Morini
+Seiemmezzo|649|naked; X-Cape 650|649|adventure; Calibro|693|cruiser; Corsaro 1200|1187|naked
+@Rieju
+MR 300|293|trail; MRT 50|50|trail; Aventura 500|449|adventure; Century 125|125|klasik
+@Haojue
+DR 160|162|naked; DR 300|298|naked; UHR 150|149|matic; NK 150|149|trail
+@Lifan
+KPR 150|150|sport; KPR 200|200|sport; KPT 200|200|adventure; K19|165|cruiser; V16|250|cruiser
+@Zongshen
+RX3|250|adventure; RX1|200|adventure; RC3|250|sport; ZS 200|200|naked; Cyclone RX6|650|adventure
+@Loncin
+GP 250|250|sport; JL 150|150|naked; CR3|250|naked
+@Jincheng
+JC 100|97|bebek; JC 110|110|bebek; Monkey JC 50|50|bebek
+@Sanex
+Sanex 100|100|bebek; QJ 100|100|bebek; QJ 125|125|naked
+@Garuda
+GR 100|100|bebek; GR 110|110|bebek
+@Dayang
+DY 100|100|bebek; DY 110|110|bebek
+@Mocin Lainnya
+Bebek 100|100|bebek; Bebek 110|110|bebek; Matic 110|110|matic; Matic 125|125|matic; Sport 150|150|naked

@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/shared", "crates/server", "crates/web", "crates/device"]
+default-members = ["crates/shared", "crates/server"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/wisnuub/mototrack"
+
+[workspace.dependencies]
+moto-shared = { path = "crates/shared" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[profile.dev]
+debug = 1
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4
+
+# The browser bundle is downloaded over mobile data, so size beats speed here.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
