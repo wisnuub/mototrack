@@ -205,7 +205,9 @@ pub fn evaluate(samples: &[Sample], ctx: Context) -> Report {
     }
 
     let m = measure(&s);
-    if m.teleports >= 1 {
+    // A receiver glitch jumps out and back once in a while. Jumps never add
+    // distance, so nothing is gained by them either.
+    if m.teleports > 2 + m.pairs / 1800 || m.longest_jump > 10_000.0 {
         reasons.push(Reason::Teleport);
     }
     if m.distance > MIN_DISTANCE_M && m.gap_distance > m.distance * 0.3 {
@@ -306,8 +308,15 @@ struct Measured {
     moving_ms: i64,
     max_speed: f32,
     teleports: usize,
+    longest_jump: f64,
     bad_accel: usize,
     pairs: usize,
+}
+
+/// Faster than about 400 km/h, beyond what both accuracies explain. Metres and
+/// seconds.
+pub fn is_jump(d: f64, dt: f64, slack: f64) -> bool {
+    d - slack > 110.0 * dt + 30.0
 }
 
 fn measure(s: &[&Sample]) -> Measured {
@@ -327,9 +336,9 @@ fn measure(s: &[&Sample]) -> Measured {
         let d = distance_m((a.lat, a.lng), (b.lat, b.lng));
         let slack = (a.acc + b.acc) as f64;
 
-        // 110 m/s is about 400 km/h.
-        if d - slack > 110.0 * dt + 30.0 {
+        if is_jump(d, dt, slack) {
             m.teleports += 1;
+            m.longest_jump = m.longest_jump.max(d);
             continue;
         }
         if dt * 1000.0 > GAP_MS as f64 {
@@ -547,10 +556,25 @@ mod tests {
     }
 
     #[test]
-    fn teleport_is_rejected() {
+    fn teleporting_is_rejected_but_a_glitch_is_not() {
+        let honest = evaluate(&real_ride(), ctx());
+        // One bad fix: out and straight back.
         let mut s = real_ride();
-        s[400..].iter_mut().for_each(|p| p.lng += 0.5);
+        s[300].lat += 0.05;
+        let glitch = evaluate(&s, ctx());
+        assert!(!glitch.reasons.contains(&Reason::Teleport));
+        assert!(
+            (glitch.distance_m - honest.distance_m).abs() < 100.0,
+            "adds no distance"
+        );
+        for i in [100, 200, 400] {
+            s[i..].iter_mut().for_each(|p| p.lat += 0.05);
+        }
         assert!(reasons(&s, ctx()).contains(&Reason::Teleport));
+
+        let mut far = real_ride();
+        far[400..].iter_mut().for_each(|p| p.lng += 0.5);
+        assert!(reasons(&far, ctx()).contains(&Reason::Teleport));
     }
 
     #[test]

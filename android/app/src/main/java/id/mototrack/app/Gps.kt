@@ -84,6 +84,7 @@ class Gps(private val ctx: Context) {
     // ---- Fixes ----
 
     private var lastGps = 0L
+    private var since = 0L
     private val listener = object : LocationListener {
         override fun onLocationChanged(l: Location) = fix(l)
         override fun onProviderEnabled(p: String) = App.it.refresh()
@@ -95,6 +96,8 @@ class Gps(private val ctx: Context) {
     private fun fix(l: Location) {
         val gps = l.provider == LocationManager.GPS_PROVIDER
         val now = SystemClock.elapsedRealtime()
+        // Android may hand out an old position first.
+        if (l.elapsedRealtimeNanos / 1_000_000 < since) return
         // Cell and Wi-Fi positions only bridge the time without satellites,
         // and never end up in a ride.
         if (!gps && (mode == Mode.RIDE || now - lastGps < 60_000)) return
@@ -124,6 +127,7 @@ class Gps(private val ctx: Context) {
         stop()
         mode = next
         if (next == Mode.OFF) return
+        since = SystemClock.elapsedRealtime()
         val every = if (riding) 1_000L else 10_000L
         lm.registerGnssStatusCallback(gnss, handler)
         lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, every, 0f, listener, thread.looper)

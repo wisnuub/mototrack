@@ -9,7 +9,7 @@
 use moto_shared::{
     api::{RideBatch, RideStarted},
     geo::distance_m,
-    trust::Sample,
+    trust::{Sample, is_jump},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -124,7 +124,10 @@ impl Recorder {
         self.mock |= s.mock;
         if s.acc <= 50.0 {
             if let Some(p) = self.prev.as_ref().filter(|_| s.spd > 1.5) {
-                self.meta.km += distance_m((p.lat, p.lng), (s.lat, s.lng)) / 1000.0;
+                let d = distance_m((p.lat, p.lng), (s.lat, s.lng));
+                if !is_jump(d, (s.e - p.e) as f64 / 1000.0, (p.acc + s.acc) as f64) {
+                    self.meta.km += d / 1000.0;
+                }
             }
             self.prev = Some(s.clone());
         }
