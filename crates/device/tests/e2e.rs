@@ -48,6 +48,8 @@ struct Server {
     db: String,
     policy: moto_server::attest::Policy,
     rt: Option<Runtime>,
+    /// Someone whose last position the server still holds when it is back up.
+    lingering: Option<uuid::Uuid>,
 }
 
 const SCHEMA: &str = "moto_test_device";
@@ -63,6 +65,14 @@ impl Server {
             let db = moto_server::open_db(&self.db, SCHEMA).await.unwrap();
             let mut app = moto_server::state(db, policy).await.unwrap();
             Arc::get_mut(&mut app).unwrap().maps.url = fake_maps().await;
+            if let Some(u) = self.lingering {
+                let p = moto_shared::ws::LivePos {
+                    lat: -6.6,
+                    lng: 106.8,
+                    ..Default::default()
+                };
+                app.hub.update_pos(u, p, true, moto_server::now_ms());
+            }
             let l = tokio::net::TcpListener::bind(self.addr).await.unwrap();
             let addr = l.local_addr().unwrap();
             tokio::spawn(
@@ -169,6 +179,7 @@ fn a_day_out() {
         db: db.clone(),
         policy,
         rt: None,
+        lingering: None,
     };
     srv.up();
     let (a, b) = (srv.user("Andi"), srv.user("Budi"));
@@ -276,7 +287,14 @@ fn a_day_out() {
     for s in &samples[200..390] {
         pa.fix(s.clone(), None, false);
     }
+    // The crashed Core lives on in this process, so the server moves to where
+    // it cannot find it.
     drop(pa);
+    srv.addr = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    srv.url = format!("http://{}", srv.addr);
     let pa = Core::start(ha.clone(), da.clone(), &srv.url, "test");
     assert!(
         state(&pa)["ride"]["km"].as_f64().unwrap() > 4.0,
@@ -298,7 +316,11 @@ fn a_day_out() {
     });
     assert!(state(&pa)["ride"].is_null());
 
+    // The ride ended without signal: the group must not keep seeing its last
+    // position once the phone is back.
+    srv.lingering = Some(a.user.id);
     srv.up();
+    until("hidden", || pos(&srv).is_none());
     until("upload", || state(&pa)["uploading"] == 0);
     let rides: Vec<Ride> = srv.call("GET", "/rides", &a.token, ());
     assert_eq!(rides.len(), 1);

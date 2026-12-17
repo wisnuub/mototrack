@@ -29,6 +29,7 @@ pub fn router() -> Router<App> {
         .route("/auth/signout", post(signout))
         .route("/me", get(me).patch(patch_me).delete(delete_me))
         .route("/me/password", post(change_password))
+        .route("/me/hide", post(hide))
 }
 
 /// Extractor: the signed-in user.
@@ -273,12 +274,23 @@ async fn signin(
 
 async fn signout(State(app): State<App>, h: HeaderMap) -> Result<StatusCode> {
     if let Some(t) = bearer(&h) {
-        sqlx::query("delete from sessions where token_hash = $1")
-            .bind(token_hash(t))
-            .execute(&app.db)
-            .await?;
+        let user =
+            sqlx::query_scalar("delete from sessions where token_hash = $1 returning user_id")
+                .bind(token_hash(t))
+                .fetch_optional(&app.db)
+                .await?;
+        // Another phone still sharing shows up again with its next fix.
+        if let Some(user) = user {
+            app.hub.hide(user);
+        }
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// For phones that stopped sharing without signal and say so later.
+async fn hide(State(app): State<App>, User(id): User) -> StatusCode {
+    app.hub.hide(id);
+    StatusCode::NO_CONTENT
 }
 
 async fn me(State(app): State<App>, User(id): User) -> Result<Json<Me>> {

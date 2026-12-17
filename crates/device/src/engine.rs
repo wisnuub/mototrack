@@ -31,10 +31,13 @@ use uuid::Uuid;
 
 /// Survives restarts.
 #[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 struct Saved {
     token: Option<String>,
     device: Option<DeviceStatus>,
     sharing: bool,
+    /// The server has yet to confirm that it forgot our last position.
+    hide: bool,
 }
 
 #[derive(Default)]
@@ -79,6 +82,13 @@ impl Inner {
     fn linked(&self) -> bool {
         self.saved.token.is_some()
             && (self.saved.sharing || self.ride.is_some() || self.voice.is_some())
+    }
+    /// Vanishes from the group's map: at once when connected, and for certain
+    /// once the server has confirmed it.
+    fn vanish(&mut self) {
+        self.live = None;
+        self.saved.hide = true;
+        self.send(&ClientMsg::Hide);
     }
     fn send(&self, m: &ClientMsg) {
         if let Some(tx) = &self.out {
@@ -266,15 +276,17 @@ impl Core {
         {
             let mut s = self.lock();
             s.saved.sharing = on;
-            self.save(&s);
-            if !on && s.ride.is_none() {
+            if on {
+                s.saved.hide = false;
+            } else if s.ride.is_none() {
                 if s.nav.is_none() {
                     s.here = None;
                 }
-                s.live = None;
-                s.send(&ClientMsg::Hide);
+                s.vanish();
             }
+            self.save(&s);
         }
+        self.work.notify_one();
         self.link.notify_one();
         self.changed();
     }
@@ -469,7 +481,10 @@ impl Core {
                             status: 507,
                             text: "Penyimpanan HP penuh".into(),
                         })?;
-                    self.lock().ride = Some(rec);
+                    let mut s = self.lock();
+                    s.ride = Some(rec);
+                    s.saved.hide = false;
+                    self.save(&s);
                     return Ok(());
                 }
             }
@@ -488,8 +503,8 @@ impl Core {
                 if s.nav.is_none() {
                     s.here = None;
                 }
-                s.live = None;
-                s.send(&ClientMsg::Hide);
+                s.vanish();
+                self.save(&s);
             }
             s.uploading = self.unfinished();
         }
@@ -517,6 +532,7 @@ impl Core {
             };
             let done = ready
                 && async {
+                    self.clone().hide().await?;
                     if self.lock().saved.device.is_none() {
                         self.clone().enroll().await?;
                     }
@@ -540,6 +556,31 @@ impl Core {
                 };
             }
         }
+    }
+
+    async fn hide(self: Arc<Self>) -> Result<(), Fail> {
+        let me = self.clone();
+        self.rt
+            .spawn_blocking(move || {
+                let token = {
+                    let s = me.lock();
+                    let Some(t) = s.saved.token.clone().filter(|_| s.saved.hide) else {
+                        return Ok(());
+                    };
+                    t
+                };
+                if let Err(e) = me.api.send("/me/hide", &token, None, b"")
+                    && e.temporary()
+                {
+                    return Err(e);
+                }
+                let mut s = me.lock();
+                s.saved.hide = false;
+                me.save(&s);
+                Ok(())
+            })
+            .await
+            .expect("not cancelled")
     }
 
     async fn enroll(self: Arc<Self>) -> Result<(), Fail> {

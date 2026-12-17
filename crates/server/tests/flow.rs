@@ -707,6 +707,10 @@ async fn group_map_chat_voice_and_sos() {
     let gs: Vec<Group> = api.call("GET", "/groups", &b.token, ()).await;
     assert_eq!(gs[0].unread, 0);
     assert!(gs[0].members.iter().any(|m| m.last.is_some()));
+    api.status("POST", "/me/hide", &a.token, ()).await;
+    let gs: Vec<Group> = api.call("GET", "/groups", &b.token, ()).await;
+    let shown = |u| gs[0].members.iter().any(|m| m.id == u && m.last.is_some());
+    assert!(!shown(a.user.id) && shown(b.user.id));
     // Outsiders see nothing, and nobody can forge a system message.
     assert_eq!(
         api.status("GET", &msgs, &c.token, ()).await,
