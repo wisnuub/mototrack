@@ -211,6 +211,33 @@ impl Api {
     }
 }
 
+/// Straight lines instead of roads, and no roads at all south of 8 degrees.
+async fn fake_maps() -> String {
+    use axum::{Json, http::StatusCode as S, routing::post};
+    use serde_json::{Value, json};
+    async fn route(Json(q): Json<Value>) -> (S, Json<Value>) {
+        let at = |v: &Value| (v["lat"].as_f64().unwrap(), v["lon"].as_f64().unwrap());
+        let p: Vec<_> = q["locations"].as_array().unwrap().iter().map(at).collect();
+        assert_eq!(q["costing_options"]["motorcycle"]["exclude_tolls"], true);
+        if p.iter().any(|p| p.0 < -8.0) {
+            return (S::BAD_REQUEST, Json(json!({"error_code": 171})));
+        }
+        let legs: Vec<_> = p
+            .windows(2)
+            .map(|w| {
+                json!({"shape": moto_shared::route::encode(w), "maneuvers": [
+                    {"type": 1, "street_names": ["Jalan Raya"], "length": 10.0, "time": 900.0, "begin_shape_index": 0},
+                    {"type": 4, "length": 0.0, "time": 0.0, "begin_shape_index": 1}]})
+            })
+            .collect();
+        (S::OK, Json(json!({"trip": {"legs": legs}})))
+    }
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, Router::new().route("/route", post(route))).await });
+    url
+}
+
 async fn setup(schema: &str) -> Option<Api> {
     let url = std::env::var("TEST_DATABASE_URL").ok()?;
     let mut c = sqlx::PgConnection::connect(&url).await.unwrap();
@@ -222,7 +249,8 @@ async fn setup(schema: &str) -> Option<Api> {
     .unwrap();
     let db = open_db(&url, schema).await.unwrap();
     let (phone, policy) = Phone::new();
-    let state = state(db, policy).await.unwrap();
+    let mut state = state(db, policy).await.unwrap();
+    std::sync::Arc::get_mut(&mut state).unwrap().maps.url = fake_maps().await;
     Some(Api {
         app: router(state.clone(), Path::new(".")),
         state,
@@ -820,4 +848,234 @@ async fn group_map_chat_voice_and_sos() {
         .await
         .unwrap();
     assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn garage_log_and_photos() {
+    let Some(api) = setup("moto_test_garage").await else {
+        return;
+    };
+    let (a, b) = (api.user("Andi").await, api.user("Budi").await);
+    let spec = BikeSpec {
+        brand: "honda".into(),
+        model: "CB150R".into(),
+        odometer_km: 9000,
+        ..Default::default()
+    };
+    let bikes: Vec<Bike> = api.call("POST", "/bikes", &a.token, &spec).await;
+    let id = bikes[0].id;
+
+    // Photos: the first becomes the cover, strangers cannot touch them.
+    let photos = format!("/bikes/{id}/photos");
+    let jpeg = |n: u8| vec![0xff, 0xd8, 0xff, 0xe0, n];
+    let add = |t: String, body: Vec<u8>| {
+        let (api, photos) = (&api, &photos);
+        async move { api.raw("POST", photos, &t, None, body).await }
+    };
+    assert_eq!(add(b.token.clone(), jpeg(1)).await.0, StatusCode::NOT_FOUND);
+    let html = b"<script>alert(1)</script>".to_vec();
+    assert_eq!(add(a.token.clone(), html).await.0, StatusCode::BAD_REQUEST);
+    for n in 1..=8 {
+        assert_eq!(add(a.token.clone(), jpeg(n)).await.0, StatusCode::OK);
+    }
+    assert_eq!(
+        add(a.token.clone(), jpeg(9)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let list: Vec<Bike> = api.call("GET", "/bikes", &a.token, ()).await;
+    let p = list[0].photos.clone();
+    assert_eq!(p.len(), 8);
+    let (code, body) = api
+        .raw("GET", &format!("/photos/{}", p[0]), "", None, vec![])
+        .await;
+    assert_eq!((code, body), (StatusCode::OK, jpeg(1)));
+    let l: Vec<Bike> = api
+        .call("POST", &format!("{photos}/{}/cover", p[3]), &a.token, ())
+        .await;
+    assert_eq!(l[0].photos[0], p[3]);
+    let l: Vec<Bike> = api
+        .call("DELETE", &format!("{photos}/{}", p[3]), &a.token, ())
+        .await;
+    assert_eq!(l[0].photos, [&p[..3], &p[4..]].concat());
+
+    // Group members see the cover.
+    let g: Group = api
+        .call("POST", "/groups", &a.token, NewGroup { name: "G".into() })
+        .await;
+    assert_eq!(g.members[0].bike_photo, Some(p[0]));
+
+    // The service log drives the oil reminder.
+    let log = format!("/bikes/{id}/log");
+    let entry = |part: &str, km, day: &str| LogSpec {
+        kind: LogKind::Service,
+        part: part.into(),
+        title: None,
+        note: None,
+        link: None,
+        cost: Some(65_000),
+        km: Some(km),
+        day: day.into(),
+    };
+    let e: Vec<LogEntry> = api
+        .call("POST", &log, &a.token, entry("oil", 9200, "2026-12-01"))
+        .await;
+    assert_eq!(e[0].spec.day, "2026-12-01");
+    let e: Vec<LogEntry> = api
+        .call("POST", &log, &a.token, entry("chain", 9100, "2026-12-10"))
+        .await;
+    assert_eq!(e[0].spec.part, "chain", "newest first");
+    let l: Vec<Bike> = api.call("GET", "/bikes", &a.token, ()).await;
+    assert_eq!(
+        (
+            l[0].spec.oil_km,
+            l[0].spec.oil_every_km,
+            l[0].spec.odometer_km
+        ),
+        (Some(9200), Some(2500), 9200)
+    );
+    let bad = LogSpec {
+        link: Some("javascript:alert(1)".into()),
+        ..entry("chain", 1, "2026-12-10")
+    };
+    assert_eq!(
+        api.status("POST", &log, &a.token, &bad).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        api.status("POST", &log, &a.token, entry("oil", 1, "kemarin"))
+            .await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        api.status("GET", &log, &b.token, ()).await,
+        StatusCode::NOT_FOUND
+    );
+    let e: Vec<LogEntry> = api
+        .call("DELETE", &format!("{log}/{}", e[0].id), &a.token, ())
+        .await;
+    assert_eq!(e.len(), 1);
+}
+
+#[tokio::test]
+async fn routes_and_plans() {
+    use moto_shared::route::*;
+    let Some(api) = setup("moto_test_routes").await else {
+        return;
+    };
+    let (a, b) = (api.user("Andi").await, api.user("Budi").await);
+    let place = |name: &str, lat, lng| Place {
+        name: name.into(),
+        lat,
+        lng,
+    };
+    let q = |points: &[(f64, f64)]| RouteQuery {
+        points: points.to_vec(),
+    };
+    let r: Route = api
+        .call(
+            "POST",
+            "/route",
+            &a.token,
+            q(&[(-6.2, 106.8), (-6.4, 106.8), (-6.6, 106.8)]),
+        )
+        .await;
+    assert_eq!((r.km, r.secs, r.legs.len()), (20.0, 1800.0, 2));
+    assert_eq!(decode(&r.line).len(), 3);
+    for bad in [
+        q(&[(-6.2, 106.8)]),
+        q(&[(-6.2, 106.8), (-9.0, 106.8)]),
+        q(&[(-6.2, 106.8), (95.0, 106.8)]),
+        q(&[(-6.2, 106.8); 13]),
+    ] {
+        assert_eq!(
+            api.status("POST", "/route", &a.token, bad).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        api.status("POST", "/route", "", q(&[(-6.2, 106.8), (-6.3, 106.8)]))
+            .await,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let plan = NewPlan {
+        name: "Sunmori Puncak".into(),
+        stops: vec![
+            place("SPBU Ciawi", -6.65, 106.85),
+            place("Warpat", -6.7, 106.99),
+        ],
+    };
+    let p: Plan = api.call("POST", "/plans", &a.token, &plan).await;
+    let all: Vec<Plan> = api.call("GET", "/plans", &a.token, ()).await;
+    assert_eq!(all, std::slice::from_ref(&p));
+    let none: Vec<Plan> = api.call("GET", "/plans", &b.token, ()).await;
+    assert!(none.is_empty());
+    let path = format!("/plans/{}", p.id);
+    assert_eq!(
+        api.status("DELETE", &path, &b.token, ()).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api.status("DELETE", &path, &a.token, ()).await,
+        StatusCode::NO_CONTENT
+    );
+
+    // Shared with a group it also sets the destination.
+    let g: Group = api
+        .call("POST", "/groups", &a.token, NewGroup { name: "G".into() })
+        .await;
+    let path = format!("/groups/{}/plan", g.id);
+    assert_eq!(
+        api.status("PUT", &path, &b.token, &plan).await,
+        StatusCode::NOT_FOUND
+    );
+    let g: Group = api.call("PUT", &path, &a.token, &plan).await;
+    assert_eq!(g.destination.unwrap().name, "Warpat");
+    assert_eq!(g.plan.unwrap().stops.len(), 2);
+    // An older app that only knows destinations replaces the route.
+    let patch = GroupPatch {
+        destination: Some(Some(place("Alun-alun", -6.6, 106.8))),
+        ..Default::default()
+    };
+    let g: Group = api
+        .call("PATCH", &format!("/groups/{}", g.id), &a.token, patch)
+        .await;
+    assert!(g.plan.is_none() && g.destination.is_some());
+}
+
+#[tokio::test]
+async fn heat_needs_three_riders() {
+    let Some(api) = setup("moto_test_heat").await else {
+        return;
+    };
+    let mut token = String::new();
+    for (i, n) in ["Andi", "Budi", "Cici"].into_iter().enumerate() {
+        let u = api.user(n).await;
+        // Everyone rides road A, only two ride road B; one twice.
+        for road in [0.0, 0.5, 0.5] {
+            if road > 0.0 && i == 2 {
+                continue;
+            }
+            sqlx::query(
+                "with r as (insert into rides (user_id, seed, finished_at, verdict) values ($1, 'x', now(), 'verified') returning id)
+                 insert into ride_points select id, 0, -6.5 + $2, 106.8, true from r",
+            )
+            .bind(u.user.id)
+            .bind(road)
+            .execute(&api.state.db)
+            .await
+            .unwrap();
+        }
+        token = u.token;
+    }
+    let cells: Vec<HeatCell> = api
+        .call("GET", "/heat?s=-7&w=106&n=-5&e=107", &token, ())
+        .await;
+    assert_eq!(cells.len(), 1);
+    assert_eq!((cells[0].riders, cells[0].lat), (3, -6.5));
+    assert_eq!(
+        api.status("GET", "/heat?s=-11&w=95&n=6&e=141", &token, ())
+            .await,
+        StatusCode::BAD_REQUEST
+    );
 }

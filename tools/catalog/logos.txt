@@ -5,7 +5,7 @@ Suzuki|Suzuki logo 2025.svg
 Kawasaki|Kawasaki-logo.svg
 Vespa|Vespa-logo.svg
 Piaggio|Piaggio-logo.svg
-TVS|https://www.tvsmotor.com
+TVS|file:https://www.tvsmotor.com/-/media/Feature/Header/TVSLogo-hr.svg
 Bajaj|Bajaj Auto Ltd logo.svg
 Benelli|https://www.benelli.com
 KTM|KTM-Logo.svg
@@ -19,7 +19,7 @@ Cleveland CycleWerks|https://clevelandcyclewerks.com
 Italjet|Italjet logo 2020.png
 Lambretta|https://www.lambretta.com
 Scomadi|https://scomadi.com
-Royal Alloy|https://www.royalalloy.co.uk
+Royal Alloy|file:https://royalalloy.com/wp-content/uploads/2026/10/royal-alloy-logo-reversed.webp
 Peugeot|Peugeot textlogo21.png
 Keeway|Keeway logo.svg
 QJMotor|https://www.qjmotor.com
@@ -35,13 +35,13 @@ Moto Guzzi|Moto Guzzi Symbol noBG.png
 MV Agusta|MV Agusta Logo.svg
 Indian|Indian Motorcycle tank logo.svg
 Gesits|https://gesitsmotors.com
-Alva|https://alvaauto.com
+Alva|file:https://d173s2wcdntqrx.cloudfront.net/logo-alva.png
 Polytron|https://www.polytron.co.id
 United|https://unitedmotor.co.id
-Volta|https://voltaindonesia.com
+Volta|file:https://voltaindonesia.com/images/volta-light.webp
 Selis|https://www.selis.co.id
 Smoot|https://smoot.id
-Electrum|https://electrum.id
+Electrum|file:https://electrum.id/favicon.svg
 Yadea|https://www.yadea.com
 NIU|https://www.niu.com
 Savart|https://savart-ev.com
@@ -58,7 +58,7 @@ Norton|https://nortonmotorcycles.com
 BSA|https://www.bsacompany.co.uk
 Jawa|https://www.jawamotorcycles.com
 Yezdi|https://www.yezdi.com
-Zero|https://zeromotorcycles.com
+Zero|file:https://zeromotorcycles.com/img/zero-logo.svg
 LiveWire|https://www.livewire.com
 Energica|https://www.energicamotor.com
 Ural|https://imz-ural.com

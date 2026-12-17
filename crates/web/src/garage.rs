@@ -1,5 +1,6 @@
 use crate::{
     api,
+    bike::{BikePage, PhotoButton, bar},
     catalog::{self, Brand, Model},
     fmt,
     store::store,
@@ -12,14 +13,16 @@ use wasm_bindgen_futures::spawn_local;
 
 /// Steps of the add/edit dialog.
 #[derive(Clone)]
-enum Step {
+pub enum Step {
+    /// Look at one bike.
+    Show(Uuid),
     Brand,
     Model(Brand),
     Detail(Option<Uuid>, BikeSpec),
 }
 
-type Steps = RwSignal<Option<Step>>;
-type Bikes = RwSignal<Option<Vec<Bike>>>;
+pub type Steps = RwSignal<Option<Step>>;
+pub type Bikes = RwSignal<Option<Vec<Bike>>>;
 
 #[component]
 pub fn GarageTab() -> impl IntoView {
@@ -47,7 +50,7 @@ pub fn GarageTab() -> impl IntoView {
                     </div>
                 }.into_any(),
                 Some(b) => view! {
-                    <ul class="bikes">{b.into_iter().map(|b| view! { <BikeCard b step/> }).collect_view()}</ul>
+                    <ul class="bikes">{b.into_iter().map(|b| view! { <BikeCard b step bikes/> }).collect_view()}</ul>
                 }.into_any(),
             }}
             {move || step.get().map(|s| view! { <Wizard s step bikes/> })}
@@ -55,34 +58,31 @@ pub fn GarageTab() -> impl IntoView {
     }
 }
 
+/// Nothing for bikes without an oil interval.
+pub fn oil_bar(s: &BikeSpec) -> Option<impl IntoView + use<>> {
+    let (at, every) = s.oil_km.zip(s.oil_every_km)?;
+    Some(bar("Ganti oli", s.odometer_km, at, every))
+}
+
 #[component]
-fn BikeCard(b: Bike, step: Steps) -> impl IntoView {
-    let s = b.spec.clone();
-    let oil = s.oil_km.zip(s.oil_every_km).map(|(at, every)| {
-        let left = at + every - s.odometer_km;
-        let used = ((s.odometer_km - at) as f64 / every as f64).clamp(0.0, 1.0);
-        let soon = left > 0 && used > 0.85;
-        let text = if left > 0 {
-            format!("Ganti oli {} km lagi", fmt::num(left as f64, 0))
-        } else {
-            format!("Ganti oli lewat {} km", fmt::num(-left as f64, 0))
-        };
-        view! {
-            <span class="oil" class:due=left <= 0 class:soon=soon>
-                <span class="bar"><i style:width=format!("{}%", used * 100.0)></i></span>{text}
-            </span>
-        }
-    });
-    let edit = StoredValue::new((b.id, b.spec));
-    let open = move |_| {
-        let (id, s) = edit.get_value();
-        step.set(Some(Step::Detail(Some(id), s)))
-    };
+fn BikeCard(b: Bike, step: Steps, bikes: Bikes) -> impl IntoView {
+    let s = b.spec;
+    let id = b.id;
+    let oil = oil_bar(&s);
+    let open = move |_| step.set(Some(Step::Show(id)));
     let brand = s.brand.clone();
     let title = s.nickname.clone().unwrap_or_else(|| s.model.clone());
+    let photo = match b.photos.first() {
+        Some(p) => view! {
+            <button class="bike-photo" aria-label=format!("Buka {title}") on:click=open><img src=photo_url(*p) alt=""/></button>
+        }
+        .into_any(),
+        None => view! { <PhotoButton id bikes class="photo-add" text="Tambah foto"/> }.into_any(),
+    };
     view! {
         <li class="bike">
-            <button on:click=open>
+            {photo}
+            <button class="bike-main" on:click=open>
                 <span class="bike-head">
                     <BrandTile id=s.brand/>
                     <span class="bike-name">
@@ -108,6 +108,13 @@ fn Wizard(s: Step, step: Steps, bikes: Bikes) -> impl IntoView {
     let close = move || step.set(None);
     let back = Callback::new(move |()| step.set(Some(Step::Brand)));
     match s {
+        Step::Show(id) => {
+            let title = bikes
+                .with_untracked(|b| b.as_ref()?.iter().find(|b| b.id == id).map(|b| b.spec.clone()))
+                .map(|s| s.nickname.unwrap_or(s.model))
+                .unwrap_or_default();
+            view! { <Modal title on_close=close><BikePage id step bikes/></Modal> }.into_any()
+        }
         Step::Brand => view! { <Modal title="Motormu apa?" on_close=close><BrandStep step/></Modal> }.into_any(),
         Step::Model(b) => {
             view! { <Modal title=b.name.clone() on_close=close on_back=back><ModelStep b step/></Modal> }.into_any()
@@ -116,7 +123,8 @@ fn Wizard(s: Step, step: Steps, bikes: Bikes) -> impl IntoView {
             view! { <Modal title="Detail motor" on_close=close on_back=back><Detail id=None spec step bikes/></Modal> }.into_any()
         }
         Step::Detail(id, spec) => {
-            view! { <Modal title="Ubah motor" on_close=close><Detail id spec step bikes/></Modal> }.into_any()
+            let back = Callback::new(move |()| step.set(id.map(Step::Show)));
+            view! { <Modal title="Ubah motor" on_close=close on_back=back><Detail id spec step bikes/></Modal> }.into_any()
         }
     }
 }
@@ -267,7 +275,7 @@ fn Detail(id: Option<Uuid>, spec: BikeSpec, step: Steps, bikes: Bikes) -> impl I
             match r {
                 Ok(b) => {
                     bikes.set(Some(b));
-                    step.set(None);
+                    step.set(id.map(Step::Show));
                     st.load_groups().await;
                 }
                 Err(e) => st.failed(e),

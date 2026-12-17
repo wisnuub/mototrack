@@ -18,7 +18,10 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -32,7 +35,8 @@ class MainActivity : Activity() {
     private val app get() = App.it
     private lateinit var web: WebView
     private val origin = Uri.parse(BuildConfig.SERVER)
-    private var granted: ((Boolean) -> Unit)? = null
+    private var granted: (() -> Unit)? = null
+    private var picking: ValueCallback<Array<Uri>>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
@@ -48,6 +52,7 @@ class MainActivity : Activity() {
             textZoom = 100
         }
         web.webViewClient = Client()
+        web.webChromeClient = Chrome()
         web.addJavascriptInterface(Bridge(), "MotoNative")
         val frame = FrameLayout(this)
         frame.setBackgroundColor(getColor(R.color.bar))
@@ -91,7 +96,12 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         web.onResume()
-        app.ui = { json -> web.evaluateJavascript("window.motoState&&motoState(${JSONObject.quote(json)})", null) }
+        app.ui = { json ->
+            web.evaluateJavascript("window.motoState&&motoState(${JSONObject.quote(json)})", null)
+            // The map has to stay visible on the handlebar.
+            val on = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (app.state.isNull("nav")) window.clearFlags(on) else window.addFlags(on)
+        }
         app.ui?.invoke(Core.state())
         RideService.sync(app)
         app.refresh()
@@ -111,23 +121,30 @@ class MainActivity : Activity() {
     @Deprecated("Closes dialogs, then returns to the map, then leaves the app")
     override fun onBackPressed() {
         val js = "(()=>{if(document.querySelector('.modal')){dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));return true}" +
+            "const f=document.querySelector('.shell.full .pill');if(f){f.click();return true}" +
             "const t=document.querySelector('nav button');if(t&&!t.hasAttribute('aria-current')){t.click();return true}return false})()"
         web.evaluateJavascript(js) { if (it != "true") moveTaskToBack(true) }
     }
 
     // ---- Permissions ----
 
+    /** For whatever keeps running with the app closed, which needs its notification too. */
     private fun ask(vararg p: String, then: (Boolean) -> Unit) {
-        val extra = if (Build.VERSION.SDK_INT >= 33) arrayOf(POST_NOTIFICATIONS) else emptyArray()
-        val missing = (p.toList() + extra).filter { !has(it) }
-        if (missing.isEmpty()) return then(true)
-        granted = { then(has(p[0])) }
+        val extra = if (Build.VERSION.SDK_INT >= 33) listOf(POST_NOTIFICATIONS) else emptyList()
+        request(p.toList() + extra) { then(has(p[0])) }
+    }
+
+    private fun request(p: List<String>, then: () -> Unit) {
+        val missing = p.filter { !has(it) }
+        if (missing.isEmpty()) return then()
+        granted = then
         requestPermissions(missing.toTypedArray(), 1)
     }
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
-        granted?.invoke(true)
+        val then = granted
         granted = null
+        then?.invoke()
         app.refresh()
     }
 
@@ -156,6 +173,47 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---- Photos ----
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onShowFileChooser(v: WebView, then: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+            picking?.onReceiveValue(null)
+            picking = then
+            // The system picker needs no permission and offers the camera roll.
+            val i = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, 2)
+            } catch (_: ActivityNotFoundException) {
+                picking = null
+                return false
+            }
+            return true
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(from: String, answer: GeolocationPermissions.Callback) {
+            val ours = Uri.parse(from).authority == origin.authority
+            if (!ours) return answer.invoke(from, false, false)
+            // Only a look at the map: a rough position will do.
+            if (has(ACCESS_COARSE_LOCATION)) return answer.invoke(from, true, false)
+            request(listOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)) { answer.invoke(from, has(ACCESS_COARSE_LOCATION), false) }
+        }
+    }
+
+    @Deprecated("The replacement needs androidx")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        if (code != 2) return
+        val many = data?.clipData
+        val uris = when {
+            result != RESULT_OK -> null
+            many != null -> Array(many.itemCount) { many.getItemAt(it).uri }
+            else -> data?.data?.let { arrayOf(it) }
+        }
+        picking?.onReceiveValue(uris)
+        picking = null
+    }
+
     /** `window.MotoNative`, see crates/web/src/native.rs. */
     private inner class Bridge {
         @JavascriptInterface fun session(token: String) = Core.session(token)
@@ -165,6 +223,11 @@ class MainActivity : Activity() {
         @JavascriptInterface fun share(on: Boolean) {
             if (on) runOnUiThread { located { Core.share(true) } } else Core.share(false)
         }
+        @JavascriptInterface fun navigate(trip: String) {
+            if (trip.isEmpty()) Core.navigate("") else runOnUiThread { located { Core.navigate(trip) } }
+        }
+        @JavascriptInterface fun navMute(muted: Boolean) = Core.navMute(muted)
+        @JavascriptInterface fun navTrip(): String = Core.navTrip()
         @JavascriptInterface fun voiceJoin(group: String) = runOnUiThread {
             ask(RECORD_AUDIO) { if (it) Core.voiceJoin(group) else app.toast("Izinkan mikrofon untuk ikut ngobrol") }
         }

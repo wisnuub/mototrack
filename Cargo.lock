@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "moto-device"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1904,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "moto-server"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1935,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "moto-shared"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1944,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "moto-web"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "console_error_panic_hook",
  "futures",

@@ -37,6 +37,7 @@ class App : Application(), CoreHost {
         private set
     /** Set while the UI is on screen. */
     var ui: ((String) -> Unit)? = null
+    private val voice by lazy { Speech(this) }
     private lateinit var notes: NotificationManager
     private var lastHost = ""
 
@@ -55,20 +56,20 @@ class App : Application(), CoreHost {
 
     // ---- What the rider has to fix ----
 
-    val located get() = state.optBoolean("sharing") || !state.isNull("ride")
+    val located get() = state.optBoolean("sharing") || !state.isNull("ride") || !state.isNull("nav")
     private val gpsOn get() = getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.GPS_PROVIDER)
     private val unrestricted get() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
 
     enum class Problem(val text: String) {
-        LOCATION("Izin lokasi belum diberikan, posisimu tidak terlihat"),
-        GPS("GPS HP mati. Nyalakan supaya posisimu terlihat"),
+        LOCATION("Izin lokasi belum diberikan"),
+        GPS("GPS HP mati. Nyalakan dulu"),
         BATTERY("Supaya ride tidak terputus, izinkan jalan di latar belakang"),
     }
 
     fun problem() = when {
         located && !has(ACCESS_FINE_LOCATION) -> Problem.LOCATION
         located && !gpsOn -> Problem.GPS
-        !state.isNull("ride") && !unrestricted -> Problem.BATTERY
+        (!state.isNull("ride") || !state.isNull("nav")) && !unrestricted -> Problem.BATTERY
         else -> null
     }
 
@@ -105,6 +106,7 @@ class App : Application(), CoreHost {
             val e = JSONObject(json)
             when (e.getString("t")) {
                 "toast" -> toast(e.getString("text"))
+                "speak" -> voice.say(e.getString("text"))
                 "chat" -> if (ui == null) note(CHAT, e.getString("group"), e.getString("name"), e.getString("body"))
                 "sos" -> if (ui == null) note(SOS, e.getString("user"), "SOS: ${e.getString("name")} butuh bantuan", "Buka peta untuk melihat posisinya")
                 "sos_end" -> notes.cancel(e.getString("user"), 2)

@@ -11,7 +11,7 @@ mod ride;
 pub mod voice;
 
 pub use engine::Core;
-pub use moto_shared::trust::Sample;
+pub use moto_shared::{route::Trip, trust::Sample};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde::Serialize;
@@ -31,6 +31,10 @@ pub trait Host: Send + Sync + 'static {
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Event {
     Toast {
+        text: String,
+    },
+    /// Navigation: read this out loud.
+    Speak {
         text: String,
     },
     Chat {

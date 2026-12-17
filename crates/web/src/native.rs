@@ -1,10 +1,10 @@
 //! Location and audio. Inside the Android app these calls go to the native
 //! service; in a browser the same features run on web APIs, minus recording.
 
-use crate::{fmt, store::Store};
+use crate::{fmt, nav, store::Store};
 use gloo_storage::{LocalStorage, Storage};
 use leptos::prelude::*;
-use moto_shared::{api::DeviceStatus, ws::*};
+use moto_shared::{api::DeviceStatus, route::Guide, ws::*};
 use serde::Deserialize;
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
@@ -28,6 +28,19 @@ pub struct Phone {
     pub outputs: Vec<AudioOut>,
     pub output: Option<i32>,
     pub version: Option<String>,
+    /// Own position, whether or not anyone else can see it.
+    pub here: Option<LivePos>,
+    pub nav: Option<LiveNav>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct LiveNav {
+    /// Changes with every new route.
+    pub id: u64,
+    pub muted: bool,
+    pub guide: Guide,
+    /// The next instruction.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -88,6 +101,12 @@ extern "C" {
     fn fix(this: &Bridge);
     #[wasm_bindgen(method, js_name = shareText)]
     fn share_text(this: &Bridge, text: &str);
+    #[wasm_bindgen(method)]
+    fn navigate(this: &Bridge, trip: &str);
+    #[wasm_bindgen(method, js_name = navMute)]
+    fn nav_mute(this: &Bridge, muted: bool);
+    #[wasm_bindgen(method, js_name = navTrip)]
+    fn nav_trip(this: &Bridge) -> String;
 
     #[wasm_bindgen(js_namespace = MotoVoice, js_name = supported)]
     fn web_voice_supported() -> bool;
@@ -177,6 +196,18 @@ pub fn set_output(id: i32) {
     bridge(|b| b.set_output(id));
 }
 
+/// Hands a `Trip` to the phone, which guides with the screen off too. An empty
+/// string stops. False in a browser.
+pub fn navigate(trip: &str) -> bool {
+    bridge(|b| b.navigate(trip)).is_some()
+}
+pub fn nav_mute(muted: bool) -> bool {
+    bridge(|b| b.nav_mute(muted)).is_some()
+}
+pub fn nav_trip() -> Option<String> {
+    bridge(|b| b.nav_trip())
+}
+
 // ---- Location ----
 
 thread_local! {
@@ -187,37 +218,45 @@ pub fn share(st: Store, on: bool) {
     if bridge(|b| b.share(on)).is_some() {
         return;
     }
-    let Ok(geo) = window().navigator().geolocation() else {
-        return st.toast("Browser ini tidak mendukung lokasi");
-    };
-    if let Some(id) = WATCH.take() {
-        geo.clear_watch(id);
-    }
     LocalStorage::set("moto.share", on).ok();
     st.phone.update(|p| p.sharing = on);
     if !on {
         st.send(&ClientMsg::Hide);
+    }
+    watch(st);
+}
+
+/// Starts or stops the browser's GPS, depending on whether anything needs it.
+pub fn watch(st: Store) {
+    let need = st
+        .phone
+        .with_untracked(|p| !p.native && (p.sharing || p.nav.is_some()));
+    if need == WATCH.get().is_some() {
         return;
+    }
+    let Ok(geo) = window().navigator().geolocation() else {
+        return st.toast("Browser ini tidak mendukung lokasi");
+    };
+    if !need {
+        if let Some(id) = WATCH.take() {
+            geo.clear_watch(id);
+        }
+        return st.phone.update(|p| p.here = None);
     }
     let last = std::cell::Cell::new(0);
     let ok = Closure::<dyn Fn(web_sys::Position)>::new(move |p: web_sys::Position| {
+        let p = live(&p);
+        nav::fix(st, &p);
         let now = fmt::now();
-        if now - last.get() < 1500 {
-            return;
+        if st.phone.with_untracked(|p| p.sharing) && now - last.get() >= 1500 {
+            last.set(now);
+            st.send(&ClientMsg::Pos(p.clone()));
         }
-        last.set(now);
-        let c = p.coords();
-        st.send(&ClientMsg::Pos(LivePos {
-            lat: c.latitude(),
-            lng: c.longitude(),
-            speed_kmh: c.speed().unwrap_or(0.0) as f32 * 3.6,
-            heading: c.heading().filter(|h| h.is_finite()).map(|h| h as f32),
-            accuracy: c.accuracy() as f32,
-            ..Default::default()
-        }));
+        st.phone.update(|s| s.here = Some(p));
     });
     let fail = Closure::<dyn Fn(web_sys::PositionError)>::new(move |e: web_sys::PositionError| {
         if e.code() == web_sys::PositionError::PERMISSION_DENIED {
+            nav::stop(st);
             share(st, false);
             st.toast("Izin lokasi ditolak. Aktifkan lewat pengaturan browser.");
         }
@@ -232,6 +271,61 @@ pub fn share(st: Store, on: bool) {
     ok.forget();
     fail.forget();
     WATCH.set(id.ok());
+}
+
+fn live(p: &web_sys::Position) -> LivePos {
+    let c = p.coords();
+    LivePos {
+        lat: c.latitude(),
+        lng: c.longitude(),
+        speed_kmh: c.speed().unwrap_or(0.0) as f32 * 3.6,
+        heading: c.heading().filter(|h| h.is_finite()).map(|h| h as f32),
+        accuracy: c.accuracy() as f32,
+        ..Default::default()
+    }
+}
+
+/// Where the rider is right now. Asks the device when nothing is running.
+pub async fn locate(st: Store) -> Option<(f64, f64)> {
+    let known = st
+        .phone
+        .with_untracked(|p| p.here.as_ref().map(|h| (h.lat, h.lng)));
+    if known.is_some() {
+        return known;
+    }
+    let found = ask().await;
+    if let Some(p) = &found {
+        st.spot.set(Some((fmt::now(), p.clone())));
+    }
+    found
+        .map(|p| (p.lat, p.lng))
+        .or_else(|| untrack(|| st.at()))
+}
+
+async fn ask() -> Option<LivePos> {
+    let geo = window().navigator().geolocation().ok()?;
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let tx = std::rc::Rc::new(std::cell::Cell::new(Some(tx)));
+    let answer = move |p: Option<LivePos>| {
+        if let Some(tx) = tx.take() {
+            let _ = tx.send(p);
+        }
+    };
+    let failed = answer.clone();
+    let ok = Closure::<dyn Fn(web_sys::Position)>::new(move |p| answer(Some(live(&p))));
+    let fail = Closure::<dyn Fn(web_sys::PositionError)>::new(move |_| failed(None));
+    let opts = web_sys::PositionOptions::new();
+    opts.set_enable_high_accuracy(true);
+    // Includes the time spent reading the permission dialog.
+    opts.set_timeout(25_000);
+    opts.set_maximum_age(20_000);
+    geo.get_current_position_with_error_callback_and_options(
+        ok.as_ref().unchecked_ref(),
+        Some(fail.as_ref().unchecked_ref()),
+        &opts,
+    )
+    .ok()?;
+    rx.await.ok().flatten()
 }
 
 // ---- Intercom ----

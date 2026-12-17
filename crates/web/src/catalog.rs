@@ -70,12 +70,13 @@ pub fn catalog() -> ArcRwSignal<Option<Catalog>> {
         .clone()
 }
 
-pub fn logo_url(id: &str) -> Option<String> {
+/// `dark` picks the version drawn for dark surfaces.
+pub fn logo_url(id: &str, dark: bool) -> Option<String> {
     let c = catalog().get()?;
-    c.iter()
-        .find(|b| b.id == id)
-        .filter(|b| b.logo)
-        .map(|_| format!("/assets/brands/{id}.webp"))
+    c.iter().find(|b| b.id == id).filter(|b| b.logo).map(|_| {
+        let dir = if dark { "dark/" } else { "" };
+        format!("/assets/brands/{dir}{id}.webp")
+    })
 }
 
 /// Catalog name for an id; custom brands are stored by name.

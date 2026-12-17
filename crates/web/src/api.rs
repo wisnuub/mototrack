@@ -4,6 +4,7 @@ use moto_shared::api::ApiError;
 use serde::{Serialize, de::DeserializeOwned};
 
 const TOKEN: &str = "moto.token";
+const JSON: &str = "application/json";
 
 pub fn token() -> Option<String> {
     LocalStorage::get(TOKEN).ok()
@@ -23,7 +24,12 @@ pub struct Failure {
 
 pub type Res<T> = Result<T, Failure>;
 
-async fn request(method: Method, path: &str, body: Option<String>) -> Res<String> {
+async fn request(
+    method: Method,
+    path: &str,
+    kind: &str,
+    body: Option<impl Into<wasm_bindgen::JsValue>>,
+) -> Res<String> {
     let offline = |_| Failure {
         status: 0,
         text: "Tidak ada koneksi ke server".into(),
@@ -33,7 +39,7 @@ async fn request(method: Method, path: &str, body: Option<String>) -> Res<String
         r = r.header("authorization", &format!("Bearer {t}"));
     }
     let res = match body {
-        Some(b) => r.header("content-type", "application/json").body(b),
+        Some(b) => r.header("content-type", kind).body(b),
         None => r.build(),
     }
     .map_err(offline)?
@@ -65,19 +71,28 @@ fn json(b: &impl Serialize) -> Option<String> {
 }
 
 pub async fn get<T: DeserializeOwned>(path: &str) -> Res<T> {
-    parse(request(Method::GET, path, None).await?)
+    parse(request(Method::GET, path, JSON, None::<String>).await?)
 }
 pub async fn post<T: DeserializeOwned>(path: &str, body: &impl Serialize) -> Res<T> {
-    parse(request(Method::POST, path, json(body)).await?)
+    parse(request(Method::POST, path, JSON, json(body)).await?)
 }
 pub async fn put<T: DeserializeOwned>(path: &str, body: &impl Serialize) -> Res<T> {
-    parse(request(Method::PUT, path, json(body)).await?)
+    parse(request(Method::PUT, path, JSON, json(body)).await?)
 }
 pub async fn patch<T: DeserializeOwned>(path: &str, body: &impl Serialize) -> Res<T> {
-    parse(request(Method::PATCH, path, json(body)).await?)
+    parse(request(Method::PATCH, path, JSON, json(body)).await?)
 }
 pub async fn delete(path: &str, body: &impl Serialize) -> Res<()> {
-    request(Method::DELETE, path, json(body)).await.map(drop)
+    request(Method::DELETE, path, JSON, json(body))
+        .await
+        .map(drop)
+}
+/// Like `delete`, for calls that answer with what is left.
+pub async fn remove<T: DeserializeOwned>(path: &str) -> Res<T> {
+    parse(request(Method::DELETE, path, JSON, json(&())).await?)
+}
+pub async fn upload<T: DeserializeOwned>(path: &str, jpeg: js_sys::Uint8Array) -> Res<T> {
+    parse(request(Method::POST, path, "image/jpeg", Some(jpeg)).await?)
 }
 
 /// Version of the Android app offered for download.

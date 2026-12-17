@@ -131,6 +131,17 @@ export!(Java_id_mototrack_app_Core_stopRide(env) {
 export!(Java_id_mototrack_app_Core_share(env, on: jboolean) {
     if let Some(c) = CORE.get() { c.share(on != 0) }
 });
+export!(Java_id_mototrack_app_Core_navigate(env, trip: JString<'l>) {
+    let t = string(&mut env, &trip);
+    if let Some(c) = CORE.get() { c.navigate(&t) }
+});
+export!(Java_id_mototrack_app_Core_navMute(env, muted: jboolean) {
+    if let Some(c) = CORE.get() { c.nav_mute(muted != 0) }
+});
+export!(Java_id_mototrack_app_Core_navTrip(env) -> jstring {
+    let s = CORE.get().map(|c| c.nav_trip()).unwrap_or_default();
+    env.new_string(s).map_or(std::ptr::null_mut(), |s| s.into_raw())
+});
 export!(Java_id_mototrack_app_Core_voiceJoin(env, group: JString<'l>) {
     let g = string(&mut env, &group);
     if let Some(c) = CORE.get() { c.voice_join(&g) }

@@ -16,7 +16,7 @@ pub fn MeTab() -> impl IntoView {
     // Reload once a finished ride has been uploaded.
     let pending = Memo::new(move |_| st.phone.with(|p| (p.uploading, p.ride.is_some())));
     Effect::new(move |_| {
-        pending.track();
+        pending.get();
         spawn_local(async move {
             match api::get("/rides").await {
                 Ok(r) => rides.set(Some(r)),

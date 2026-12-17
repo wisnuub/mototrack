@@ -5,6 +5,7 @@ pub mod garage;
 pub mod groups;
 pub mod hof;
 pub mod hub;
+pub mod maps;
 pub mod rides;
 pub mod ws;
 
@@ -34,6 +35,7 @@ pub struct AppState {
     pub db: PgPool,
     pub hub: hub::Hub,
     pub limiter: auth::Limiter,
+    pub maps: maps::Maps,
     pub policy: attest::Policy,
     /// Serials of attestation certificates revoked by Google.
     pub revoked: RwLock<HashSet<String>>,
@@ -71,6 +73,7 @@ pub async fn state(db: PgPool, policy: attest::Policy) -> anyhow::Result<App> {
         db,
         hub: Default::default(),
         limiter: Default::default(),
+        maps: Default::default(),
         policy,
         revoked: Default::default(),
     });
@@ -90,6 +93,7 @@ pub fn router(app: App, web: &Path) -> Router {
         .merge(auth::router())
         .merge(groups::router())
         .merge(garage::router())
+        .merge(maps::router())
         .merge(rides::router())
         .merge(hof::router())
         .route("/health", get(|| async { "ok" }))

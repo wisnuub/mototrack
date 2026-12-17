@@ -2,11 +2,14 @@
 
 use crate::{
     api, catalog, fmt, map, native,
+    nav::{self, NavBanner, NavPanel},
+    planner::{self, PlanRow, Planner},
     store::{Sheet, Store, Tab, store},
     ui::*,
+    weather::WeatherChip,
 };
 use leptos::{ev::PointerEvent, html, prelude::*};
-use moto_shared::api::*;
+use moto_shared::{api::*, route::decode, ws::LivePos};
 use serde::Serialize;
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
@@ -20,7 +23,9 @@ struct Pin {
     id: Uuid,
     name: String,
     initials: String,
-    logo: Option<String>,
+    /// Bike photo, or the brand's logo.
+    face: Option<String>,
+    photo: bool,
     lat: f64,
     lng: f64,
     heading: Option<f32>,
@@ -32,14 +37,18 @@ struct Pin {
 
 pub fn init_map(st: Store, following: RwSignal<String>) {
     let pick = Closure::<dyn Fn(f64, f64)>::new(move |lat, lng| {
-        if st.current.get_untracked().is_some() && st.tab.get_untracked() == Tab::Map {
-            st.sheet.set(Some(Sheet::Destination(Some((lat, lng)))));
+        if st.tab.get_untracked() == Tab::Map {
+            planner::held(st, lat, lng);
         }
     });
+    let roads = RwSignal::new(Vec::<HeatCell>::new());
+    let moved = Closure::<dyn Fn()>::new(move || load_roads(st, roads, false));
     let follow = Closure::<dyn Fn(String)>::new(move |id| following.set(id));
-    map::init("map", untrack(|| st.dark()), &pick, &follow);
+    map::init("map", untrack(|| st.dark()), &pick, &follow, &moved);
     pick.forget();
     follow.forget();
+    moved.forget();
+    nav::init(st);
 
     Effect::new(move |_| map::theme(st.dark()));
     // Follow the rider from the first fix of a ride; dragging the map stops it.
@@ -61,93 +70,297 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
     Effect::new(move |_| {
         let (me, now) = (st.my_id(), st.now.get());
         // An open ride recording has the map to itself.
-        let members = if st.track.with(Option::is_some) {
+        let alone = st.track.with(Option::is_some);
+        let members = if alone {
             vec![]
         } else {
             st.group().map(|g| g.members).unwrap_or_default()
         };
-        let pins: Vec<Pin> = members
-            .into_iter()
-            .filter_map(|m| {
-                let l = m.last?;
-                Some(Pin {
-                    id: m.id,
-                    name: fmt::first_name(&m.name).into(),
-                    initials: fmt::initials(&m.name),
-                    logo: m.bike_brand.as_deref().and_then(catalog::logo_url),
-                    lat: l.pos.lat,
-                    lng: l.pos.lng,
-                    heading: l.pos.heading,
-                    speed: l.pos.speed_kmh,
-                    me: m.id == me,
-                    stale: now - l.at > STALE_MS,
-                    sos: m.sos,
-                })
-            })
+        let pin = |m: Option<&Member>, p: &LivePos, at: i64| {
+            let name = match m {
+                Some(m) => m.name.clone(),
+                None => st
+                    .me
+                    .with(|m| m.as_ref().map(|m| m.name.clone()).unwrap_or_default()),
+            };
+            let photo = m.and_then(|m| m.bike_photo).map(photo_url);
+            Pin {
+                id: m.map_or(me, |m| m.id),
+                name: fmt::first_name(&name).into(),
+                initials: fmt::initials(&name),
+                photo: photo.is_some(),
+                face: photo.or_else(|| {
+                    let brand = m?.bike_brand.as_deref()?;
+                    catalog::logo_url(brand, false)
+                }),
+                lat: p.lat,
+                lng: p.lng,
+                heading: p.heading,
+                speed: p.speed_kmh,
+                me: m.is_none_or(|m| m.id == me),
+                stale: now - at > STALE_MS,
+                sos: m.is_some_and(|m| m.sos),
+            }
+        };
+        let mut pins: Vec<Pin> = members
+            .iter()
+            .filter(|m| m.id != me)
+            .filter_map(|m| m.last.as_ref().map(|l| pin(Some(m), &l.pos, l.at)))
             .collect();
+        // My own dot comes from this device, also when nobody else sees it.
+        let mine = members.iter().find(|m| m.id == me);
+        let here = st.phone.with(|p| p.here.clone());
+        let shared = mine.and_then(|m| m.last.as_ref());
+        let own = match (here, shared) {
+            (Some(p), _) => Some((p, now)),
+            (None, Some(l)) => Some((l.pos.clone(), l.at)),
+            (None, None) => st.recent_spot().map(|p| (p, now)),
+        };
+        if let Some((p, at)) = own.filter(|_| !alone) {
+            pins.push(pin(mine, &p, at));
+        }
         map::riders(&serde_json::to_string(&pins).expect("serializable"));
     });
-    Effect::new(move |_| {
-        match st
-            .group()
-            .and_then(|g| g.destination)
-            .filter(|_| st.track.with(Option::is_none))
-        {
-            Some(d) => map::destination(&d.name, d.lat, d.lng),
-            None => map::destination("", 0.0, 0.0),
-        }
-    });
+    draw_routes(st);
     Effect::new(move |_| {
         st.track.with(|t| match t {
             Some(t) => map::track(&serde_json::to_string(&t.line).expect("serializable")),
             None => map::track(""),
         })
     });
+    Effect::new(move |_| {
+        if st.roads.get() {
+            load_roads(st, roads, true);
+        } else {
+            roads.set(vec![]);
+        }
+    });
+    Effect::new(move |_| {
+        roads.with(|r| map::heat(&serde_json::to_string(r).expect("serializable")))
+    });
 }
+
+#[derive(Serialize)]
+struct Mark {
+    label: String,
+    name: String,
+    lat: f64,
+    lng: f64,
+}
+
+/// One route at a time: the one being followed, planned, or shared.
+fn draw_routes(st: Store) {
+    #[derive(Clone, PartialEq, Default)]
+    struct Shown {
+        line: String,
+        faint: bool,
+        stops: Vec<Place>,
+        goal: Option<Place>,
+    }
+    let shown = Memo::new(move |_| {
+        if st.track.with(Option::is_some) {
+            return Shown::default();
+        }
+        if let Some(t) = st.trip.get() {
+            return Shown {
+                line: t.route.line,
+                stops: t.stops,
+                ..Default::default()
+            };
+        }
+        if let Some(d) = st.draft.get() {
+            return Shown {
+                line: st.route.get().map(|r| r.route.line).unwrap_or_default(),
+                stops: d.stops,
+                ..Default::default()
+            };
+        }
+        let Some(g) = st.group() else {
+            return Shown::default();
+        };
+        let (line, mut stops) = g.plan.map(|p| (p.line, p.stops)).unwrap_or_default();
+        // The last stop carries the destination's sign.
+        stops.pop();
+        Shown {
+            line,
+            faint: true,
+            stops,
+            goal: g.destination,
+        }
+    });
+    Effect::new(move |_| {
+        let s = shown.get();
+        let line: Vec<_> = decode(&s.line).iter().map(|p| [p.1, p.0]).collect();
+        map::route(&if line.is_empty() {
+            String::new()
+        } else {
+            serde_json::json!({"line": line, "faint": s.faint}).to_string()
+        });
+        let marks: Vec<_> = s
+            .stops
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| Mark {
+                label: (i + 1).to_string(),
+                name: p.name,
+                lat: p.lat,
+                lng: p.lng,
+            })
+            .collect();
+        map::stops(&serde_json::to_string(&marks).expect("serializable"));
+        match s.goal {
+            Some(d) => map::destination(&d.name, d.lat, d.lng),
+            None => map::destination("", 0.0, 0.0),
+        }
+    });
+}
+
+/// Popular roads in view. `first` explains an empty map.
+fn load_roads(st: Store, roads: RwSignal<Vec<HeatCell>>, first: bool) {
+    if !st.roads.get_untracked() {
+        return;
+    }
+    let [s, w, n, e] = map::bounds();
+    if n - s > 3.0 || e - w > 3.0 {
+        roads.set(vec![]);
+        if first {
+            st.toast("Perbesar peta untuk melihat jalan populer");
+        }
+        return;
+    }
+    spawn_local(async move {
+        let path = format!("/heat?s={s:.4}&w={w:.4}&n={n:.4}&e={e:.4}");
+        let Ok(r) = api::get::<Vec<HeatCell>>(&path).await else {
+            return;
+        };
+        if first && r.is_empty() {
+            st.toast("Belum ada jalan populer di sini. Muncul setelah dilewati minimal 3 rider.");
+        }
+        if st.roads.get_untracked() {
+            roads.set(r);
+        }
+    });
+}
+
+/// Height of the panel as a pill.
+const PILL: f64 = 64.0;
 
 #[component]
 pub fn MapTab(following: RwSignal<String>) -> impl IntoView {
     let st = store();
-    // 0 peek, 1 half, 2 full
-    let stop = RwSignal::new(1u8);
-    let drag = RwSignal::new(None::<f64>);
-    let start = StoredValue::new((0.0, 0.0));
     let panel = NodeRef::<html::Section>::new();
+    let body = NodeRef::<html::Div>::new();
+    // Top edge of the panel while a finger holds it.
+    let drag = RwSignal::new(None::<f64>);
+    // Pointer and panel edge when the finger came down; moved far enough.
+    let start = StoredValue::new(None::<(f64, f64)>);
+    let dragged = StoredValue::new(false);
+    let at_top = RwSignal::new(true);
+    let height = || {
+        window()
+            .inner_height()
+            .ok()
+            .and_then(|h| h.as_f64())
+            .unwrap_or(0.0)
+    };
+    // While dragging, the shape follows the finger.
+    let shape = Memo::new(move |_| match drag.get() {
+        Some(top) if height() - top < 150.0 => 0,
+        Some(_) => st.stop.get().max(1),
+        None => st.stop.get(),
+    });
+    Effect::new(move |_| st.peek.set(shape.get() == 0));
     let down = move |e: PointerEvent| {
-        if let Some(p) = panel.get_untracked() {
-            let height = p.get_bounding_client_rect().height();
-            start.set_value((e.client_y() as f64, height));
-            if let Some(t) = e
-                .target()
-                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            {
-                let _ = t.set_pointer_capture(e.pointer_id());
-            }
-            drag.set(Some(height));
+        dragged.set_value(false);
+        start.set_value(None);
+        let held = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|t| {
+                t.closest(".hold, input, .kinds, .hours")
+                    .ok()
+                    .flatten()
+                    .is_some()
+            });
+        let Some(p) = panel.get_untracked().filter(|_| !held) else {
+            return;
+        };
+        let wide = window().inner_width().ok().and_then(|w| w.as_f64());
+        if wide.is_some_and(|w| w < 900.0) {
+            let top = p.get_bounding_client_rect().top();
+            start.set_value(Some((e.client_y() as f64, top)));
         }
     };
     let moved = move |e: PointerEvent| {
-        if drag.get_untracked().is_some() {
-            let (y, h) = start.get_value();
-            drag.set(Some(h + y - e.client_y() as f64));
+        let Some((y, top)) = start.get_value() else {
+            return;
+        };
+        let dy = e.client_y() as f64 - y;
+        if drag.get_untracked().is_none() {
+            if dy.abs() < 8.0 {
+                return;
+            }
+            dragged.set_value(true);
+            if let Some(p) = panel.get_untracked() {
+                let _ = p.set_pointer_capture(e.pointer_id());
+            }
+        }
+        drag.set(Some((top + dy).clamp(60.0, height() - PILL - 12.0)));
+    };
+    let up = move |_: PointerEvent| {
+        let began = start.get_value();
+        start.set_value(None);
+        let (Some(top), Some((_, from))) = (drag.get_untracked(), began) else {
+            return;
+        };
+        drag.set(None);
+        let h = height();
+        let edges = [h - PILL - 12.0, h * 0.54 - 60.0, 66.0];
+        let near = |y: f64| {
+            (0..3u8)
+                .min_by(|a, b| {
+                    let d = |i: u8| (edges[i as usize] - y).abs();
+                    d(*a).total_cmp(&d(*b))
+                })
+                .expect("three stops")
+        };
+        let (was, mut to) = (near(from), near(top));
+        // A short flick is enough to reach the next stop.
+        if to == was && (top - from).abs() > 36.0 {
+            to = if top > from {
+                was.saturating_sub(1)
+            } else {
+                (was + 1).min(2)
+            };
+        }
+        st.stop.set(to);
+    };
+    // The click that ends a drag is not a tap.
+    let tap = move |to: fn(u8) -> u8| {
+        if !dragged.get_value() {
+            st.stop.update(|s| *s = to(*s));
         }
     };
-    let up = move |e: PointerEvent| {
-        if drag.get_untracked().is_none() {
+    let me = move || st.my_id().to_string();
+    let to_me = move |_| {
+        if map::follow(&me()) {
             return;
         }
-        drag.set(None);
-        let dy = start.get_value().0 - e.client_y() as f64;
-        stop.update(|s| {
-            *s = match dy {
-                d if d.abs() < 6.0 => (*s + 1) % 3,
-                d if d > 220.0 => 2,
-                d if d < -220.0 => 0,
-                d if d > 0.0 => (*s + 1).min(2),
-                _ => s.saturating_sub(1),
+        st.toast("Mencari posisimu");
+        spawn_local(async move {
+            if native::locate(st).await.is_none() {
+                return st.toast("Posisimu belum ketemu. Cek izin lokasi dan GPS.");
             }
+            set_timeout(
+                move || {
+                    map::follow(&me());
+                },
+                std::time::Duration::from_millis(100),
+            );
         });
     };
+    let navigating = Memo::new(move |_| st.phone.with(|p| p.nav.is_some()));
+    let planning = Memo::new(move |_| st.draft.with(Option::is_some));
     view! {
         <div class="map-top">
             <button class="group-pill" on:click=move |_| st.sheet.set(Some(Sheet::Groups))>
@@ -155,41 +368,119 @@ pub fn MapTab(following: RwSignal<String>) -> impl IntoView {
                 <span>{move || st.group().map(|g| g.name).unwrap_or_else(|| "Pilih grup".into())}</span>
                 <Icon name="chevron-down"/>
             </button>
-            <Show when=move || st.current.get().is_some()>
-                <button class="round float" aria-label="Pengaturan grup" on:click=move |_| st.sheet.set(Some(Sheet::GroupSettings))>
-                    <Icon name="settings"/>
-                </button>
-            </Show>
+            <span class="map-side">
+                <WeatherChip/>
+                <Show when=move || st.current.get().is_some()>
+                    <button class="round float" aria-label="Pengaturan grup" on:click=move |_| st.sheet.set(Some(Sheet::GroupSettings))>
+                        <Icon name="settings"/>
+                    </button>
+                </Show>
+            </span>
         </div>
+        <NavBanner/>
         <Show when=move || st.track.with(Option::is_none) fallback=TrackCard>
             <section
-                class=move || format!("sheet stop-{}", stop.get())
-                class:dragging=move || drag.get().is_some()
-                style:height=move || drag.get().map(|h| format!("{h}px")).unwrap_or_default()
+                class=move || {
+                    let dragging = if drag.get().is_some() { " dragging" } else { "" };
+                    let top = if at_top.get() { " at-top" } else { "" };
+                    format!("sheet stop-{}{dragging}{top}", shape.get())
+                }
+                style:height=move || drag.get().map(|top| format!("calc(100dvh - {top}px - var(--below))")).unwrap_or_default()
                 node_ref=panel
+                on:pointerdown=down
+                on:pointermove=moved
+                on:pointerup=up
+                on:pointercancel=up
             >
                 <div class="map-buttons">
-                    <button
-                        class="round float"
-                        class:on=move || following.get() == st.my_id().to_string()
-                        aria-label="Ke posisi saya"
-                        on:click=move |_| if !map::follow(&st.my_id().to_string()) {
-                            st.toast("Posisimu belum terlihat. Mulai riding atau bagikan lokasi dulu.")
-                        }
-                    ><Icon name="locate-fixed"/></button>
-                    <button class="round float" aria-label="Tampilkan semua rider" on:click=move |_| map::fit()><Icon name="users"/></button>
+                    <button class="round float" aria-label="Jalan populer" aria-pressed=move || st.roads.get().to_string() class:on=st.roads on:click=move |_| st.roads.update(|r| *r = !*r)><Icon name="flame"/></button>
+                    <button class="round float" aria-label="Tampilkan semua" on:click=move |_| map::fit()><Icon name="maximize"/></button>
+                    <button class="round float" class:on=move || following.get() == me() aria-label="Ke posisi saya" on:click=to_me><Icon name="locate-fixed"/></button>
                 </div>
-                <div class="grip" on:pointerdown=down on:pointermove=moved on:pointerup=up on:pointercancel=up><i></i></div>
-                <div class="sheet-body">
-                    <Show when=move || st.current.get().is_some() fallback=NoGroup>
+                <Pill tap=move || tap(|_| 1)/>
+                <button class="grip" aria-label="Besarkan atau kecilkan panel" on:click=move |_| tap(|s| if s == 1 { 2 } else { 1 })><i></i></button>
+                <div
+                    class="sheet-body"
+                    node_ref=body
+                    on:scroll=move |_| if let Some(b) = body.get_untracked() { at_top.set(b.scroll_top() <= 0) }
+                    on:wheel=move |_| if st.stop.get_untracked() == 1 { st.stop.set(2) }
+                >
+                    <Show when=move || planning.get() fallback=move || view! {
                         <SosBanner/>
+                        <NavPanel/>
                         <RidePanel/>
-                        <DestinationRow/>
-                        <Members following/>
+                        <Show when=move || !navigating.get()><PlanRow/></Show>
+                        <Show when=move || st.current.get().is_some() fallback=NoGroup><Members following/></Show>
+                    }>
+                        <Planner/>
                     </Show>
                 </div>
             </section>
         </Show>
+    }
+}
+
+/// The panel folded away: one line about what matters most right now.
+#[component]
+fn Pill(tap: impl Fn() + Copy + 'static) -> impl IntoView {
+    let st = store();
+    let clock = Memo::new(move |_| st.now.get());
+    let line = Memo::new(move |_| {
+        let (icon, title, sub) = st.phone.with(|p| {
+            let group = st.group();
+            let seen = |g: &Group| g.members.iter().filter(|m| m.last.is_some()).count();
+            if let Some(n) = &p.nav {
+                let (at, rest) = nav::left(&n.guide, clock.get());
+                return ("navigation", at, rest);
+            }
+            if let Some(r) = &p.ride {
+                let speed = format!("{} km/jam", fmt::num(r.kmh as f64, 0));
+                return ("gauge", speed, format!("{} km ditempuh", fmt::km(r.km)));
+            }
+            if st.draft.with(Option::is_some) {
+                return match st.route.get() {
+                    Some(r) => (
+                        "route",
+                        format!("{} km", fmt::km(r.route.km)),
+                        fmt::duration((r.route.secs * 1000.0) as i64),
+                    ),
+                    None => (
+                        "route",
+                        "Rencana rute".into(),
+                        "Tahan jari di peta untuk menaruh titik".into(),
+                    ),
+                };
+            }
+            match group {
+                Some(g) => {
+                    let n = seen(&g);
+                    (
+                        "users",
+                        g.name,
+                        format!("{n} dari {} rider di peta", g.members.len()),
+                    )
+                }
+                None => (
+                    "users",
+                    "Belum ada grup".into(),
+                    "Geser ke atas untuk buat atau gabung".into(),
+                ),
+            }
+        });
+        (icon, title, sub)
+    });
+    let navigating = Memo::new(move |_| st.phone.with(|p| p.nav.is_some()));
+    view! {
+        <div class="pill-row">
+            <button class="pill" on:click=move |_| tap()>
+                {move || view! { <Icon name=line.get().0/> }}
+                <span><b>{move || line.get().1}</b><small>{move || line.get().2}</small></span>
+                <Icon name="chevron-up"/>
+            </button>
+            <Show when=move || navigating.get()>
+                <button class="btn small danger" on:click=move |_| nav::stop(st)>"Akhiri"</button>
+            </Show>
+        </div>
     }
 }
 
@@ -198,25 +489,19 @@ fn NoGroup() -> impl IntoView {
     let st = store();
     view! {
         <div class="empty">
-            <h2>"Belum ada grup"</h2>
+            <h3>"Belum ada grup"</h3>
             <p>"Buat grup untuk teman ridingmu, atau gabung dengan kode yang mereka kirim."</p>
-            <button class="btn primary big" on:click=move |_| st.sheet.set(Some(Sheet::NewGroup))>"Buat grup"</button>
-            <button class="btn big" on:click=move |_| st.sheet.set(Some(Sheet::JoinGroup))>"Masukkan kode"</button>
+            <div class="row-buttons">
+                <button class="btn" on:click=move |_| st.sheet.set(Some(Sheet::NewGroup))><Icon name="plus"/>"Buat grup"</button>
+                <button class="btn" on:click=move |_| st.sheet.set(Some(Sheet::JoinGroup))>"Masukkan kode"</button>
+            </div>
         </div>
     }
 }
 
-fn my_place(st: Store) -> Option<(f64, f64)> {
-    let me = st.me.get_untracked()?.id;
-    st.groups.with_untracked(|g| {
-        let m = g.iter().flat_map(|g| &g.members).find(|m| m.id == me)?;
-        m.last.as_ref().map(|l| (l.pos.lat, l.pos.lng))
-    })
-}
-
 fn send_sos(st: Store, on: bool) {
     spawn_local(async move {
-        let at = my_place(st);
+        let at = untrack(|| st.at());
         let r = if on {
             api::post::<()>(
                 "/sos",
@@ -263,16 +548,15 @@ fn SosBanner() -> impl IntoView {
                 {me.then(|| view! { <button class="btn small" on:click=move |_| send_sos(st, false)>"Sudah aman"</button> })}
                 {at.filter(|_| !me).map(|(lat, lng)| view! {
                     <button class="btn small" on:click=move |_| map::fly_to(lat, lng)>"Lihat"</button>
-                    <a class="btn small" target="_blank" rel="noopener" href=directions(lat, lng)>"Rute"</a>
+                    <button class="btn small" on:click={
+                        let name = m.name.clone();
+                        move |_| planner::open(st, Some(Place { name: name.clone(), lat, lng }))
+                    }>"Rute"</button>
                 })}
             </div>
         }
     };
     view! { <For each=move || who.get() key=|m| (m.id, m.last.is_some()) children=banner/> }
-}
-
-fn directions(lat: f64, lng: f64) -> String {
-    format!("https://www.google.com/maps/dir/?api=1&destination={lat},{lng}&travelmode=two-wheeler")
 }
 
 #[component]
@@ -309,6 +593,7 @@ fn RidePanel() -> impl IntoView {
             .unwrap_or(0)
     };
     let occupied = move || in_room() > 0;
+    let grouped = Memo::new(move |_| st.current.get().is_some());
     view! {
         {move || st.phone.with(|p| p.problem.clone()).map(|t| view! {
             <button class="notice warn" on:click=move |_| native::fix_problem()>
@@ -341,25 +626,29 @@ fn RidePanel() -> impl IntoView {
                 }.into_any()
             } else if is_native.get() {
                 view! { <button class="btn primary big" disabled=starting on:click=move |_| native::start_ride()><Icon name="navigation"/>{move || if starting.get() { "Menyiapkan" } else { "Mulai riding" }}</button> }.into_any()
-            } else {
+            } else if grouped.get() {
                 view! {
                     <button class="btn big" class:primary=move || !sharing.get() on:click=move |_| native::share(st, !sharing.get_untracked())>
                         {move || if sharing.get() { "Berhenti bagikan" } else { "Bagikan lokasi" }}
                     </button>
                 }.into_any()
+            } else {
+                ().into_any()
             }}
-            <button
-                class="btn big square"
-                class:live=in_voice
-                aria-label="Intercom"
-                on:click=move |_| st.sheet.set(Some(Sheet::Intercom))
-            >
-                <Icon name="headphones"/>
-                <Show when=occupied><em>{in_room}</em></Show>
-            </button>
-            <HoldButton class="btn big square sos" ms=1500 label="Tahan untuk kirim SOS" action=move || send_sos(st, true)>"SOS"</HoldButton>
+            <Show when=move || grouped.get()>
+                <button
+                    class="btn big square"
+                    class:live=in_voice
+                    aria-label="Intercom"
+                    on:click=move |_| st.sheet.set(Some(Sheet::Intercom))
+                >
+                    <Icon name="headphones"/>
+                    <Show when=occupied><em>{in_room}</em></Show>
+                </button>
+                <HoldButton class="btn big square sos" ms=1500 label="Tahan untuk kirim SOS" action=move || send_sos(st, true)>"SOS"</HoldButton>
+            </Show>
         </div>
-        <Show when=move || is_native.get() && !riding.get()>
+        <Show when=move || is_native.get() && !riding.get() && grouped.get()>
             <Toggle
                 label="Bagikan lokasi"
                 hint="Tampil di peta grup walau tidak sedang riding"
@@ -373,40 +662,6 @@ fn RidePanel() -> impl IntoView {
         <Show when=move || !is_native.get()>
             <p class="hint">"Rekam ride, intercom dengan layar mati, dan Hall of Fame butuh "<a href="/mototrack.apk" download>"aplikasi Android"</a>"."</p>
         </Show>
-    }
-}
-
-#[component]
-fn DestinationRow() -> impl IntoView {
-    let st = store();
-    let dest = Memo::new(move |_| st.group().and_then(|g| g.destination));
-    let away = move || {
-        let d = dest.get()?;
-        let me = st.my_id();
-        let l = st.group()?.members.into_iter().find(|m| m.id == me)?.last?;
-        Some(moto_shared::geo::distance_m((l.pos.lat, l.pos.lng), (d.lat, d.lng)) / 1000.0)
-    };
-    let edit = move |_| st.sheet.set(Some(Sheet::Destination(None)));
-    view! {
-        <div class="dest-row">
-            <Icon name="flag"/>
-            {move || match dest.get() {
-                Some(d) => view! {
-                    <button class="dest-text" on:click=move |_| map::fly_to(d.lat, d.lng)>
-                        <b>{d.name.clone()}</b>
-                        <small>{move || away().map(|k| format!("{} km garis lurus", fmt::km(k))).unwrap_or_else(|| "Tujuan grup".into())}</small>
-                    </button>
-                    <a class="btn small" target="_blank" rel="noopener" href=directions(d.lat, d.lng)>"Rute"</a>
-                    <button class="round" aria-label="Ubah tujuan" on:click=edit><Icon name="pencil"/></button>
-                }.into_any(),
-                None => view! {
-                    <button class="dest-text" on:click=edit>
-                        <b>"Atur tujuan atau titik kumpul"</b>
-                        <small>"Cari nama tempat, atau tahan di peta"</small>
-                    </button>
-                }.into_any(),
-            }}
-        </div>
     }
 }
 
@@ -437,7 +692,10 @@ fn MemberRow(id: Uuid, following: RwSignal<String>) -> impl IntoView {
             .and_then(|g| g.members.into_iter().find(|m| m.id == id))
     });
     let last = Memo::new(move |_| m.get().and_then(|m| m.last));
-    let face = Memo::new(move |_| m.get().map(|m| (m.bike_brand, fmt::initials(&m.name))));
+    let face = Memo::new(move |_| {
+        m.get()
+            .map(|m| (m.bike_photo, m.bike_brand, fmt::initials(&m.name)))
+    });
     let talking = move || {
         st.phone.with(|p| {
             p.voice.as_ref().is_some_and(|v| {
@@ -476,9 +734,10 @@ fn MemberRow(id: Uuid, following: RwSignal<String>) -> impl IntoView {
                 on:click=move |_| if !map::follow(&id.to_string()) { st.toast("Rider ini sedang tidak membagikan lokasi") }
             >
                 <span class="avatar" class:talking=talking>
-                    {move || face.get().map(|(brand, initials)| match brand {
-                        Some(b) => view! { <BrandTile id=b/> }.into_any(),
-                        None => view! { <b>{initials}</b> }.into_any(),
+                    {move || face.get().map(|(photo, brand, initials)| match (photo, brand) {
+                        (Some(p), _) => view! { <img class="photo" src=photo_url(p) alt="" loading="lazy"/> }.into_any(),
+                        (None, Some(b)) => view! { <BrandTile id=b/> }.into_any(),
+                        _ => view! { <b>{initials}</b> }.into_any(),
                     })}
                 </span>
                 <span class="member-text">

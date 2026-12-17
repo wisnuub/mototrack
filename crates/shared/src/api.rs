@@ -76,6 +76,9 @@ pub struct Member {
     pub bike_brand: Option<String>,
     pub bike_model: Option<String>,
     pub plate: Option<String>,
+    /// Cover photo of that bike.
+    #[serde(default)]
+    pub bike_photo: Option<Uuid>,
     /// Last shared position, absent when the rider is hidden.
     pub last: Option<RiderPos>,
     pub sos: bool,
@@ -88,6 +91,9 @@ pub struct Group {
     pub code: String,
     pub owner: Uuid,
     pub destination: Option<Place>,
+    /// The shared route; its last stop is the destination.
+    #[serde(default)]
+    pub plan: Option<crate::route::Plan>,
     /// Whether I show my position to this group.
     pub sharing: bool,
     pub unread: i64,
@@ -158,6 +164,53 @@ pub struct Bike {
     pub spec: BikeSpec,
     /// Distance from recorded rides, km.
     pub ridden_km: f64,
+    /// Cover first.
+    #[serde(default)]
+    pub photos: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogKind {
+    Service,
+    Mod,
+}
+
+/// Something done to a bike: a service or a modification.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub spec: LogSpec,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogSpec {
+    pub kind: LogKind,
+    /// "oil", "chain", "exhaust": see the lists in the web app.
+    pub part: String,
+    /// Product or workshop.
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub link: Option<String>,
+    /// Rupiah.
+    #[serde(default)]
+    pub cost: Option<i32>,
+    #[serde(default)]
+    pub km: Option<i32>,
+    /// `YYYY-MM-DD`
+    pub day: String,
+}
+
+/// Roads several riders use.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HeatCell {
+    pub lat: f64,
+    pub lng: f64,
+    pub riders: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

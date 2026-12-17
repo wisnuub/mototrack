@@ -1,6 +1,6 @@
 # MotoTrack
 
-Peta live, obrolan, intercom, dan Hall of Fame untuk grup riding. Server, web, dan inti aplikasi Android ditulis dalam Rust.
+Peta live, rute dan navigasi, obrolan, intercom, garasi, dan Hall of Fame untuk grup riding. Server, web, dan inti aplikasi Android ditulis dalam Rust.
 
 Dipakai di <https://ride.fortunamj.com>. Aplikasi Android: <https://ride.fortunamj.com/mototrack.apk>.
 
@@ -8,10 +8,10 @@ Dipakai di <https://ride.fortunamj.com>. Aplikasi Android: <https://ride.fortuna
 
 | Folder | Isi |
 | --- | --- |
-| `crates/shared` | Protokol, tipe API, dan mesin pemeriksa ride |
+| `crates/shared` | Protokol, tipe API, pemandu navigasi, dan mesin pemeriksa ride |
 | `crates/server` | API, WebSocket, relay suara, dan pemeriksaan sertifikat HP (axum, Postgres) |
 | `crates/web` | Tampilan (Leptos, MapLibre), dipakai di browser dan di dalam aplikasi Android |
-| `crates/device` | Inti aplikasi Android: rekam ride, kirim saat ada sinyal, posisi live, intercom |
+| `crates/device` | Inti aplikasi Android: rekam ride, kirim saat ada sinyal, posisi live, navigasi, intercom |
 | `android` | Kulit Kotlin: GPS, sensor, audio Bluetooth, notifikasi |
 | `tools/catalog` | Pembuat database motor (merek, tipe, logo) |
 
@@ -29,6 +29,14 @@ Hanya ride berstatus Terverifikasi yang masuk Hall of Fame. Yang tidak bisa dide
 
 Suara dikirim lewat internet (Opus, 24 kbit/s, diam tidak memakai data) dan keluar di headset Bluetooth helm sebagai panggilan biasa. Semua merek bisa saling ngobrol, tapi perlu sinyal data.
 
+## Rute dan navigasi
+
+Rute dihitung [Valhalla](https://valhalla.github.io/valhalla/) untuk motor, tanpa jalan tol. Bawaannya server publik gratis milik [FOSSGIS](https://fossgis.de), yang meminta pemakaian wajar: server MotoTrack mengirim satu permintaan dalam satu waktu dan menyimpan hasilnya selama satu jam. Untuk pemakaian ramai, jalankan Valhalla sendiri dan isi `VALHALLA_URL`.
+
+Pemandu belokan berjalan di HP, termasuk saat layar mati. Navigasi saja tidak membagikan posisi ke siapa pun.
+
+Jalan populer di peta baru muncul setelah dilewati minimal tiga orang berbeda, supaya rumah dan kebiasaan seseorang tidak terbaca dari peta.
+
 ## Menjalankan
 
 Perlu Rust, [trunk](https://trunkrs.dev), dan Postgres.
@@ -43,6 +51,7 @@ DATABASE_URL=postgres://user:pass@localhost/mototrack cargo run -p moto-server
 | `DATABASE_URL` | Koneksi Postgres | wajib |
 | `DB_SCHEMA` | Schema yang dipakai | `moto` |
 | `APP_CERT_SHA256` | Sidik jari kunci penanda tangan APK, pisahkan dengan koma | kosong: tidak ada HP yang terverifikasi |
+| `VALHALLA_URL` | Server rute | server publik FOSSGIS |
 | `LISTEN` | Alamat server | `127.0.0.1:4000` |
 | `WEB_DIR` | Hasil `trunk build` | `dist` |
 
@@ -54,4 +63,4 @@ Rilis ke server: `tools/release.sh`.
 
 ## Sumber data
 
-Peta: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data © OpenStreetMap. Pencarian tempat: [Photon](https://photon.komoot.io). Daftar motor sebagian dari Wikidata (CC0). Logo merek milik pemiliknya masing-masing.
+Peta: [OpenFreeMap](https://openfreemap.org), © OpenMapTiles, data © OpenStreetMap. Rute: Valhalla di server FOSSGIS. Pencarian tempat: [Photon](https://photon.komoot.io). Cuaca: [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Daftar motor sebagian dari Wikidata (CC0). Logo merek milik pemiliknya masing-masing.

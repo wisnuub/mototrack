@@ -22,5 +22,6 @@ web-sys = { version = "0.3", features = [
   "Clipboard", "Geolocation", "Position", "Coordinates", "PositionError", "PositionOptions",
   "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "Location", "MediaQueryList", "Navigator",
   "ScrollToOptions", "PointerEvent", "KeyboardEvent", "Window", "Document", "DomRect", "Element",
+  "File", "FileList", "TouchEvent", "TouchList", "Touch",
 ] }
 

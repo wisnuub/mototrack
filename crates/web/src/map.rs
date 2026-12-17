@@ -8,6 +8,7 @@ extern "C" {
         dark: bool,
         pick: &Closure<dyn Fn(f64, f64)>,
         follow: &Closure<dyn Fn(String)>,
+        moved: &Closure<dyn Fn()>,
     );
     #[wasm_bindgen(js_namespace = MotoMap)]
     pub fn theme(dark: bool);
@@ -21,12 +22,29 @@ extern "C" {
     pub fn destination(name: &str, lat: f64, lng: f64);
     #[wasm_bindgen(js_namespace = MotoMap)]
     pub fn track(json: &str);
+    #[wasm_bindgen(js_namespace = MotoMap)]
+    pub fn route(json: &str);
+    #[wasm_bindgen(js_namespace = MotoMap)]
+    pub fn stops(json: &str);
+    #[wasm_bindgen(js_namespace = MotoMap)]
+    pub fn heat(json: &str);
+    #[wasm_bindgen(js_namespace = MotoMap)]
+    pub fn drive(on: bool);
+    #[wasm_bindgen(js_namespace = MotoMap)]
+    pub fn speak(text: &str);
+    #[wasm_bindgen(js_namespace = MotoMap, js_name = bounds)]
+    fn bounds_json() -> String;
     #[wasm_bindgen(js_namespace = MotoMap, js_name = flyTo)]
     pub fn fly_to(lat: f64, lng: f64);
     #[wasm_bindgen(js_namespace = MotoMap, js_name = center)]
     fn center_json() -> String;
     #[wasm_bindgen(js_namespace = MotoMap)]
     pub fn reset();
+}
+
+/// South, west, north, east.
+pub fn bounds() -> [f64; 4] {
+    serde_json::from_str(&bounds_json()).unwrap_or_default()
 }
 
 pub fn center() -> (f64, f64) {

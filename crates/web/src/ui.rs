@@ -9,12 +9,14 @@ pub fn Icon(name: &'static str) -> impl IntoView {
     view! { <svg class="icon" aria-hidden="true"><use href=format!("/assets/icons.svg#{name}")></use></svg> }
 }
 
-/// Brand mark on a white tile, or the brand's initials when there is no logo.
+/// Brand mark, or the brand's initials when there is no logo. `paper` puts it
+/// on white, for places that are neither light nor dark.
 #[component]
-pub fn BrandTile(#[prop(into)] id: String) -> impl IntoView {
+pub fn BrandTile(#[prop(into)] id: String, #[prop(optional)] paper: bool) -> impl IntoView {
+    let st = store();
     view! {
-        <span class="brand-tile">
-            {move || match catalog::logo_url(&id) {
+        <span class="brand-tile" class:paper=paper>
+            {move || match catalog::logo_url(&id, !paper && st.dark()) {
                 Some(url) => view! { <img src=url alt="" loading="lazy"/> }.into_any(),
                 None => {
                     let name = catalog::brand_name(&id);
@@ -24,6 +26,45 @@ pub fn BrandTile(#[prop(into)] id: String) -> impl IntoView {
             }}
         </span>
     }
+}
+
+/// Deletes on the second tap; the first one only asks.
+#[component]
+pub fn ConfirmButton(
+    class: &'static str,
+    label: &'static str,
+    /// Shown next to the icon.
+    #[prop(optional)]
+    text: &'static str,
+    action: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let asking = RwSignal::new(false);
+    let tap = move |_| {
+        if asking.get_untracked() {
+            asking.set(false);
+            return action();
+        }
+        asking.set(true);
+        set_timeout(
+            move || {
+                asking.try_set(false);
+            },
+            Duration::from_secs(3),
+        );
+    };
+    view! {
+        <button type="button" class=format!("confirm {class}") class:asking=asking aria-label=label on:click=tap>
+            {move || if asking.get() {
+                "Hapus?".into_any()
+            } else {
+                view! { <Icon name="trash-2"/>{text} }.into_any()
+            }}
+        </button>
+    }
+}
+
+pub fn photo_url(id: uuid::Uuid) -> String {
+    format!("/api/photos/{id}")
 }
 
 /// Indonesian number plate.

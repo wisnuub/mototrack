@@ -1,5 +1,6 @@
 mod api;
 mod auth;
+mod bike;
 mod catalog;
 mod chat;
 mod fmt;
@@ -10,9 +11,13 @@ mod home;
 mod intercom;
 mod map;
 mod native;
+mod nav;
+mod places;
+mod planner;
 mod profile;
 mod store;
 mod ui;
+mod weather;
 
 use leptos::prelude::*;
 use store::{Sheet, Store, Tab};
@@ -77,7 +82,12 @@ fn Shell() -> impl IntoView {
     }
     let unread = move || st.groups.with(|g| g.iter().map(|g| g.unread).sum::<i64>());
     view! {
-        <div class="shell" class:on-map=move || st.tab.get() == Tab::Map>
+        <div
+            class="shell"
+            class:on-map=move || st.tab.get() == Tab::Map
+            class:full=move || st.tab.get() == Tab::Map && st.peek.get() && st.track.with(Option::is_none)
+            class:guided=move || st.phone.with(|p| p.nav.is_some())
+        >
             <div id="map" node_ref=holder></div>
             <Show when=move || !st.online.get()><p class="offline" role="status">"Tidak ada koneksi, mencoba lagi"</p></Show>
             {move || match st.tab.get() {

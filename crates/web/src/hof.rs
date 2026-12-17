@@ -92,7 +92,7 @@ fn Board(rows: Vec<HofRow>, board: &'static str) -> impl IntoView {
         view! {
             <li class:me=r.me class:top=r.rank <= 3>
                 <i>{r.rank}</i>
-                {r.bike_brand.map(|b| view! { <BrandTile id=b/> })}
+                {r.bike_brand.map(|b| view! { <BrandTile id=b paper=true/> })}
                 <span><b>{r.name}</b>{r.detail.map(|d| view! { <small>{d}</small> })}</span>
                 <strong>{value}<small>{if days { "hari" } else { "km" }}</small></strong>
             </li>

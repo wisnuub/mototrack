@@ -3,13 +3,15 @@
 use crate::{
     api::{self, Failure},
     fmt, map, native,
+    planner::{Draft, Routed, Slot},
+    weather::Local,
 };
 use futures::{SinkExt, StreamExt, channel::mpsc, select};
 use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_storage::{LocalStorage, Storage};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use moto_shared::{api::*, ws::*};
+use moto_shared::{api::*, route::Trip, ws::*};
 use std::collections::HashMap;
 use uuid::Uuid;
 use wasm_bindgen_futures::spawn_local;
@@ -29,7 +31,13 @@ pub enum Sheet {
     NewGroup,
     JoinGroup,
     GroupSettings,
-    Destination(Option<(f64, f64)>),
+    /// The destination or route the group shares.
+    Goal,
+    /// A spot held on the map.
+    Point(f64, f64),
+    /// Search for a place to put into the planner.
+    Pick(Slot),
+    Weather,
     Intercom,
 }
 
@@ -48,6 +56,20 @@ pub struct Store {
     pub phone: RwSignal<native::Phone>,
     pub online: RwSignal<bool>,
     pub track: RwSignal<Option<RideTrack>>,
+    /// Height of the map panel: 0 pill, 1 half, 2 full.
+    pub stop: RwSignal<u8>,
+    /// The panel is a pill right now, also halfway through a drag.
+    pub peek: RwSignal<bool>,
+    /// The route being planned and its result.
+    pub draft: RwSignal<Option<Draft>>,
+    pub route: RwSignal<Option<Routed>>,
+    /// The route being followed.
+    pub trip: RwSignal<Option<Trip>>,
+    /// Where this device was when last asked, and when that was.
+    pub spot: RwSignal<Option<(i64, LivePos)>>,
+    pub weather: RwSignal<Option<Local>>,
+    /// Popular roads on the map.
+    pub roads: RwSignal<bool>,
     pub toasts: RwSignal<Vec<(u32, String)>>,
     /// Advances every few seconds so "2 mnt lalu" stays right.
     pub now: RwSignal<i64>,
@@ -74,6 +96,14 @@ impl Store {
             phone: RwSignal::default(),
             online: RwSignal::new(true),
             track: RwSignal::new(None),
+            stop: RwSignal::new(1),
+            peek: RwSignal::new(false),
+            draft: RwSignal::new(None),
+            route: RwSignal::new(None),
+            trip: RwSignal::new(None),
+            spot: RwSignal::new(None),
+            weather: RwSignal::new(None),
+            roads: RwSignal::new(false),
             toasts: RwSignal::new(vec![]),
             now: RwSignal::new(fmt::now()),
             theme: RwSignal::new(LocalStorage::get("moto.theme").ok()),
@@ -131,6 +161,7 @@ impl Store {
         if self.phone.with_untracked(|p| p.sharing) {
             native::share(self, false);
         }
+        crate::nav::stop(self);
         native::session(None);
         api::set_token(None);
         self.out.set_value(None);
@@ -139,6 +170,10 @@ impl Store {
         self.chat.set(HashMap::new());
         self.rooms.set(HashMap::new());
         self.track.set(None);
+        self.draft.set(None);
+        self.route.set(None);
+        self.spot.set(None);
+        self.stop.set(1);
         self.sheet.set(None);
         self.tab.set(Tab::Map);
         self.select(None);
@@ -169,6 +204,29 @@ impl Store {
     pub fn my_id(self) -> Uuid {
         self.me
             .with(|m| m.as_ref().map(|m| m.id).unwrap_or_default())
+    }
+
+    /// My position as far as this device knows: its own GPS, then what my other
+    /// device shares, then the last time it was asked for.
+    pub fn at(self) -> Option<(f64, f64)> {
+        if let Some(p) = self.phone.with(|p| p.here.as_ref().map(|h| (h.lat, h.lng))) {
+            return Some(p);
+        }
+        let (me, now) = (self.my_id(), self.now.get());
+        let shared = self.groups.with(|g| {
+            let m = g.iter().flat_map(|g| &g.members).find(|m| m.id == me)?;
+            let l = m.last.as_ref().filter(|l| now - l.at < 600_000)?;
+            Some((l.pos.lat, l.pos.lng))
+        });
+        shared.or_else(|| self.recent_spot().map(|p| (p.lat, p.lng)))
+    }
+
+    pub fn recent_spot(self) -> Option<LivePos> {
+        let now = self.now.get();
+        self.spot
+            .get()
+            .filter(|(at, _)| now - at < 600_000)
+            .map(|s| s.1)
     }
 
     // ---- Groups ----
@@ -416,6 +474,7 @@ impl Store {
                 {
                     self.select(Some(group));
                     self.tab.set(Tab::Map);
+                    self.stop.update(|s| *s = (*s).max(1));
                     self.toast(format!("{name} butuh bantuan!"));
                 }
             }

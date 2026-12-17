@@ -6,8 +6,8 @@
 mod phone;
 
 use base64::{Engine, prelude::BASE64_STANDARD as B64};
-use moto::{Core, Event, Host, voice::Voice};
-use moto_shared::{api::*, trust::Verdict};
+use moto::{Core, Event, Host, Sample, voice::Voice};
+use moto_shared::{api::*, route::*, trust::Verdict};
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::Connection;
 use std::{
@@ -61,7 +61,8 @@ impl Server {
         };
         self.addr = rt.block_on(async {
             let db = moto_server::open_db(&self.db, SCHEMA).await.unwrap();
-            let app = moto_server::state(db, policy).await.unwrap();
+            let mut app = moto_server::state(db, policy).await.unwrap();
+            Arc::get_mut(&mut app).unwrap().maps.url = fake_maps().await;
             let l = tokio::net::TcpListener::bind(self.addr).await.unwrap();
             let addr = l.local_addr().unwrap();
             tokio::spawn(
@@ -109,6 +110,25 @@ impl Server {
         };
         self.call("POST", "/auth/signup", "", b)
     }
+}
+
+/// Answers every request with a straight line.
+async fn fake_maps() -> String {
+    use serde_json::{Value, json};
+    let route = |axum::Json(q): axum::Json<Value>| async move {
+        let at = |v: &Value| (v["lat"].as_f64().unwrap(), v["lon"].as_f64().unwrap());
+        let p: Vec<_> = q["locations"].as_array().unwrap().iter().map(at).collect();
+        axum::Json(json!({"trip": {"legs": [{
+            "shape": moto_shared::route::encode(&p),
+            "maneuvers": [
+                {"type": 1, "street_names": ["Jalan Baru"], "length": 5.0, "time": 600.0, "begin_shape_index": 0},
+                {"type": 4, "length": 0.0, "time": 0.0, "begin_shape_index": 1}]}]}}))
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let app = axum::Router::new().route("/route", axum::routing::post(route));
+    tokio::spawn(async move { axum::serve(l, app).await });
+    url
 }
 
 fn state(c: &Core) -> serde_json::Value {
@@ -199,12 +219,12 @@ fn a_day_out() {
     for s in &samples[..200] {
         pa.fix(s.clone(), Some(70), false);
     }
-    let pos = || -> Option<moto_shared::ws::RiderPos> {
+    let pos = |srv: &Server| -> Option<moto_shared::ws::RiderPos> {
         let g: Group = srv.call("GET", &format!("/groups/{}", g.id), &b.token, ());
         g.members.into_iter().find(|m| m.id == a.user.id)?.last
     };
     until("live position", || {
-        pos().is_some_and(|p| p.verified && p.pos.riding && p.pos.battery == Some(70))
+        pos(&srv).is_some_and(|p| p.verified && p.pos.riding && p.pos.battery == Some(70))
     });
 
     // Intercom both ways. The burst above used up the server's rate limit.
@@ -298,6 +318,75 @@ fn a_day_out() {
             .is_none(),
         "cleaned up"
     );
+
+    // Navigation without a ride: guided along, and around when leaving the
+    // route, while the group sees nothing.
+    let go = |lat: f64, lng: f64| {
+        let t = ha.events.lock().unwrap().len() as i64;
+        pa.fix(
+            Sample {
+                lat,
+                lng,
+                spd: 10.0,
+                acc: 5.0,
+                e: t,
+                ..samples[0].clone()
+            },
+            None,
+            false,
+        )
+    };
+    let start = (-6.60, 106.80);
+    let home = Place {
+        name: "Rumah".into(),
+        lat: -6.64,
+        lng: 106.80,
+    };
+    let route: Route = srv.call(
+        "POST",
+        "/route",
+        &a.token,
+        RouteQuery {
+            points: vec![start, (home.lat, home.lng)],
+        },
+    );
+    pa.navigate(
+        &serde_json::to_string(&Trip {
+            route,
+            stops: vec![home],
+        })
+        .unwrap(),
+    );
+    let first = state(&pa)["nav"]["id"].clone();
+    assert_eq!(state(&pa)["active"], true);
+    go(-6.61, 106.80);
+    let g = state(&pa)["nav"]["guide"].clone();
+    assert!((g["left_m"].as_f64().unwrap() - 3336.0).abs() < 20.0, "{g}");
+    assert_eq!(state(&pa)["here"]["lat"], -6.61);
+    assert!(pos(&srv).is_none(), "navigation alone is private");
+    for _ in 0..6 {
+        go(-6.61, 106.82);
+    }
+    until("new route", || state(&pa)["nav"]["id"] != first);
+    let trip: Trip = serde_json::from_str(&pa.nav_trip()).unwrap();
+    assert_eq!(decode(&trip.route.line)[0], (-6.61, 106.82));
+    go(-6.64, 106.80);
+    assert_eq!(state(&pa)["nav"]["guide"]["arrived"], true);
+    let said: Vec<String> = ha
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            Event::Speak { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert_eq!(said[2], "Sampai di Rumah");
+    pa.navigate("");
+    assert_eq!(state(&pa)["active"], false);
+    assert!(state(&pa)["here"].is_null());
 
     // Signing out forgets the account.
     pa.session("");

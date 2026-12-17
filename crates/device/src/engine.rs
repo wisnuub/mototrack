@@ -5,7 +5,13 @@ use crate::{
     voice::Voice,
 };
 use futures_util::{SinkExt, StreamExt};
-use moto_shared::{api::*, geo::valid_latlng, trust::Sample, ws::*};
+use moto_shared::{
+    api::*,
+    geo::valid_latlng,
+    route::{Navigator, Route, RouteQuery, Trip},
+    trust::Sample,
+    ws::*,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -39,11 +45,23 @@ struct Inner {
     uploading: u32,
     voice: Option<Room>,
     live: Option<LivePos>,
+    /// Newest fix, for the rider's own screen only.
+    here: Option<LivePos>,
+    nav: Option<Nav>,
     me: Option<Uuid>,
     /// Present while the connection is signed in.
     out: Option<mpsc::Sender<Message>>,
     /// Fields only Kotlin knows: problem, outputs, output.
     host: serde_json::Map<String, serde_json::Value>,
+}
+
+struct Nav {
+    guide: Navigator,
+    /// Changes with every new route, so the UI knows when to fetch it.
+    id: u32,
+    muted: bool,
+    /// When a new route was last asked for.
+    asked: Option<Instant>,
 }
 
 struct Room {
@@ -55,6 +73,10 @@ struct Room {
 impl Inner {
     /// Whether the phone has a reason to stay connected.
     fn active(&self) -> bool {
+        self.linked() || self.nav.is_some()
+    }
+    /// Navigation alone runs without telling the server anything.
+    fn linked(&self) -> bool {
         self.saved.token.is_some()
             && (self.saved.sharing || self.ride.is_some() || self.voice.is_some())
     }
@@ -174,6 +196,10 @@ impl Core {
                 "group": v.group, "muted": v.muted, "mic": v.mic,
                 "talking": self.voice.talking(), "connected": s.out.is_some(),
             })),
+            "here": s.here,
+            "nav": s.nav.as_ref().map(|n| serde_json::json!({
+                "id": n.id, "muted": n.muted, "guide": n.guide.guide(), "text": n.guide.next_text(),
+            })),
             "version": self.version,
             "active": s.active(),
         });
@@ -216,6 +242,8 @@ impl Core {
                 s.saved = Saved::default();
                 s.voice = None;
                 s.live = None;
+                s.here = None;
+                s.nav = None;
                 s.me = None;
             } else if !same_user {
                 s.saved.device = None;
@@ -240,6 +268,9 @@ impl Core {
             s.saved.sharing = on;
             self.save(&s);
             if !on && s.ride.is_none() {
+                if s.nav.is_none() {
+                    s.here = None;
+                }
                 s.live = None;
                 s.send(&ClientMsg::Hide);
             }
@@ -248,13 +279,14 @@ impl Core {
         self.changed();
     }
 
-    pub fn fix(&self, f: Sample, battery: Option<u8>, charging: bool) {
+    pub fn fix(self: &Arc<Self>, f: Sample, battery: Option<u8>, charging: bool) {
         if !valid_latlng(f.lat, f.lng) {
             return;
         }
         let full = {
             let mut s = self.lock();
-            if s.ride.is_none() && !s.saved.sharing {
+            let seen = s.ride.is_some() || s.saved.sharing;
+            if !seen && s.nav.is_none() {
                 return;
             }
             let live = LivePos {
@@ -268,8 +300,12 @@ impl Core {
                 riding: s.ride.is_some(),
                 mock: f.mock,
             };
-            s.send(&ClientMsg::Pos(live.clone()));
-            s.live = Some(live);
+            if seen {
+                s.send(&ClientMsg::Pos(live.clone()));
+                s.live = Some(live.clone());
+            }
+            s.here = Some(live);
+            self.steer(&mut s, &f);
             s.ride
                 .as_mut()
                 .is_some_and(|r| r.push(f, now(), |m| self.host.sign(m)))
@@ -278,6 +314,102 @@ impl Core {
             self.work.notify_one();
         }
         self.changed();
+    }
+
+    // ---- Navigation ----
+
+    /// Starts following a route given as a `Trip` in JSON, or stops.
+    pub fn navigate(&self, json: &str) {
+        let guide = serde_json::from_str::<Trip>(json)
+            .ok()
+            .and_then(Navigator::new);
+        {
+            let mut s = self.lock();
+            match guide {
+                Some(guide) => {
+                    let muted = s.nav.as_ref().is_some_and(|n| n.muted);
+                    self.speak(&guide, muted);
+                    s.nav = Some(Nav {
+                        guide,
+                        id: self.ticks.fetch_add(1, Relaxed) + 1,
+                        muted,
+                        asked: None,
+                    });
+                }
+                None => {
+                    s.nav = None;
+                    if s.ride.is_none() && !s.saved.sharing {
+                        s.here = None;
+                    }
+                }
+            }
+        }
+        self.changed();
+    }
+
+    pub fn nav_mute(&self, muted: bool) {
+        if let Some(n) = &mut self.lock().nav {
+            n.muted = muted;
+        }
+        self.changed();
+    }
+
+    /// The route being followed, as JSON. Empty without one.
+    pub fn nav_trip(&self) -> String {
+        self.lock()
+            .nav
+            .as_ref()
+            .map(|n| serde_json::to_string(n.guide.trip()).expect("serializable"))
+            .unwrap_or_default()
+    }
+
+    fn speak(&self, g: &Navigator, muted: bool) {
+        if let Some(text) = g.guide().say.clone().filter(|_| !muted) {
+            self.host.event(&Event::Speak { text });
+        }
+    }
+
+    fn steer(self: &Arc<Self>, s: &mut Inner, f: &Sample) {
+        let token = s.saved.token.clone();
+        let Some(n) = &mut s.nav else { return };
+        n.guide.update((f.lat, f.lng), f.acc as f64, f.spd as f64);
+        self.speak(&n.guide, n.muted);
+        let g = n.guide.guide();
+        // Off the route: ask for a new one, but not again and again.
+        if !g.off
+            || n.asked
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(20))
+        {
+            return;
+        }
+        n.asked = Some(Instant::now());
+        let stops: Vec<Place> = n.guide.trip().stops[g.passed..].to_vec();
+        let points = std::iter::once((f.lat, f.lng))
+            .chain(stops.iter().map(|p| (p.lat, p.lng)))
+            .collect();
+        let (me, id) = (self.clone(), n.id);
+        self.rt.spawn_blocking(move || {
+            let Ok(route) =
+                me.api
+                    .post::<Route>("/route", &token.unwrap_or_default(), &RouteQuery { points })
+            else {
+                return;
+            };
+            let Some(guide) = Navigator::new(Trip { route, stops }) else {
+                return;
+            };
+            {
+                let mut s = me.lock();
+                // Back on the route or finished in the meantime.
+                let Some(n) = s.nav.as_mut().filter(|n| n.id == id && n.guide.guide().off) else {
+                    return;
+                };
+                me.speak(&guide, n.muted);
+                n.guide = guide;
+                n.id = me.ticks.fetch_add(1, Relaxed) + 1;
+            }
+            me.changed();
+        });
     }
 
     pub fn start_ride(self: &Arc<Self>) {
@@ -353,6 +485,9 @@ impl Core {
         {
             let mut s = self.lock();
             if !s.saved.sharing {
+                if s.nav.is_none() {
+                    s.here = None;
+                }
                 s.live = None;
                 s.send(&ClientMsg::Hide);
             }
@@ -577,7 +712,7 @@ impl Core {
     async fn keep_linked(self: Arc<Self>) {
         let mut wait = 1;
         loop {
-            if !self.lock().active() {
+            if !self.lock().linked() {
                 self.link.notified().await;
                 continue;
             }
@@ -650,7 +785,7 @@ impl Core {
                 _ = self.link.notified() => {
                     let keep = {
                         let s = self.lock();
-                        s.active() && s.saved.token.as_deref() == Some(&token) && s.device() == device
+                        s.linked() && s.saved.token.as_deref() == Some(&token) && s.device() == device
                     };
                     if !keep {
                         // Deliver what is queued, above all "hide me".

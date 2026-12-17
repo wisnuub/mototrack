@@ -79,7 +79,7 @@ class RideService : Service() {
         val want = wanted(app)
         val s = app.state
         val note = note()
-        val key = listOf(note.extras.getString(Notification.EXTRA_TITLE), s.optJSONObject("voice")?.optBoolean("muted"))
+        val key = listOf(note.extras.getString(Notification.EXTRA_TITLE), note.extras.getString(Notification.EXTRA_TEXT), s.optJSONObject("voice")?.optBoolean("muted"))
         try {
             if (want != types || types == 0) {
                 // Android demands a notification within seconds, whatever happens next.
@@ -99,21 +99,26 @@ class RideService : Service() {
         }
         if (want == 0 || !s.optBoolean("active")) return stopSelf()
         val riding = !s.isNull("ride")
-        gps.run(riding && app.has(ACCESS_FINE_LOCATION), s.optBoolean("sharing") && app.has(ACCESS_FINE_LOCATION))
+        val moving = riding || !s.isNull("nav")
+        gps.run(moving && app.has(ACCESS_FINE_LOCATION), s.optBoolean("sharing") && app.has(ACCESS_FINE_LOCATION))
         app.audio.run(!s.isNull("voice") && app.canTalk)
-        if (riding || !s.isNull("voice")) awake.acquire(24 * 3600_000L) else if (awake.isHeld) awake.release()
+        if (moving || !s.isNull("voice")) awake.acquire(24 * 3600_000L) else if (awake.isHeld) awake.release()
     }
 
     private fun note(): Notification {
         val ride = app.state.optJSONObject("ride")
         val voice = app.state.optJSONObject("voice")
+        val nav = app.state.optJSONObject("nav")
         val km = NumberFormat.getNumberInstance(Locale("id", "ID")).apply { maximumFractionDigits = 1; minimumFractionDigits = 1 }
         val title = when {
+            nav != null -> nav.optString("text")
             ride != null -> "Riding, ${km.format(ride.optDouble("km"))} km"
             voice != null -> "Intercom aktif"
             else -> "Lokasimu dibagikan ke grup"
         }
         val text = when {
+            nav != null && ride != null -> "Navigasi, ${km.format(ride.optDouble("km"))} km sudah direkam"
+            nav != null -> "Navigasi berjalan"
             ride != null && voice != null -> "Intercom aktif, posisi dibagikan ke grup"
             ride != null -> "Posisi dibagikan ke grup"
             else -> "Ketuk untuk membuka peta"

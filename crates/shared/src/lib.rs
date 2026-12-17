@@ -2,5 +2,6 @@
 
 pub mod api;
 pub mod geo;
+pub mod route;
 pub mod trust;
 pub mod ws;

@@ -8,12 +8,13 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use chrono::{DateTime, Utc};
 use moto_shared::{
     api::*,
     geo::valid_latlng,
+    route::NewPlan,
     ws::{ChatMessage, MessageKind, ServerMsg},
 };
 use rand::Rng;
@@ -30,6 +31,7 @@ pub fn router() -> Router<App> {
         .route("/groups/join", post(join))
         .route("/groups/{id}", get(one).patch(patch).delete(leave))
         .route("/groups/{id}/code", post(new_code))
+        .route("/groups/{id}/plan", put(share_plan))
         .route("/groups/{id}/members/{user}", delete(kick))
         .route("/groups/{id}/messages", get(messages).post(send))
         .route("/groups/{id}/read", post(read))
@@ -79,6 +81,7 @@ struct GroupRow {
     dest_name: Option<String>,
     dest_lat: Option<f64>,
     dest_lng: Option<f64>,
+    plan: Option<String>,
     sharing: bool,
     unread: i64,
 }
@@ -92,12 +95,13 @@ struct MemberRow {
     brand: Option<String>,
     model: Option<String>,
     plate: Option<String>,
+    photo: Option<Uuid>,
     sos: bool,
 }
 
 async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
     let groups: Vec<GroupRow> = sqlx::query_as(
-        "select g.id, g.name, g.code, g.owner_id, g.dest_name, g.dest_lat, g.dest_lng, m.sharing,
+        "select g.id, g.name, g.code, g.owner_id, g.dest_name, g.dest_lat, g.dest_lng, g.plan, m.sharing,
                 (select count(*) from messages x
                   where x.group_id = g.id and x.id > m.read_id and x.user_id <> $1
                   and x.kind <> 'system') as unread
@@ -111,11 +115,12 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
     .await?;
     let ids: Vec<Uuid> = groups.iter().map(|g| g.id).collect();
     let rows: Vec<MemberRow> = sqlx::query_as(
-        "select m.group_id, u.id, u.name, u.username, b.brand, b.model, b.plate,
+        "select m.group_id, u.id, u.name, u.username, b.brand, b.model, b.plate, p.id as photo,
                 s.user_id is not null as sos
          from members m
          join users u on u.id = m.user_id
          left join bikes b on b.user_id = u.id and b.main
+         left join bike_photos p on p.bike_id = b.id and p.cover
          left join sos s on s.user_id = u.id
          where m.group_id = any($1)
          order by u.name",
@@ -144,6 +149,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
                     bike_brand: m.brand,
                     bike_model: m.model,
                     plate: m.plate,
+                    bike_photo: m.photo,
                     sos: m.sos,
                 })
                 .collect(),
@@ -155,6 +161,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
                 (Some(name), Some(lat), Some(lng)) => Some(Place { name, lat, lng }),
                 _ => None,
             },
+            plan: g.plan.and_then(|p| serde_json::from_str(&p).ok()),
             sharing: g.sharing,
             unread: g.unread,
         })
@@ -320,7 +327,7 @@ async fn patch(
             }),
             None => None,
         };
-        sqlx::query("update groups set dest_name = $2, dest_lat = $3, dest_lng = $4 where id = $1")
+        sqlx::query("update groups set dest_name = $2, dest_lat = $3, dest_lng = $4, plan = null where id = $1")
             .bind(id)
             .bind(dest.as_ref().map(|p| &p.name))
             .bind(dest.as_ref().map(|p| p.lat))
@@ -333,6 +340,32 @@ async fn patch(
         };
         system_message(&app, id, me, &text).await?;
     }
+    sync_hub(&app, id).await?;
+    load_one(&app, me, id).await
+}
+
+/// Everyone in the group gets the same route; it ends at the destination.
+async fn share_plan(
+    State(app): State<App>,
+    User(me): User,
+    Path(id): Path<Uuid>,
+    Json(b): Json<NewPlan>,
+) -> Result<Json<Group>> {
+    require_member(&app, id, me)?;
+    let p = crate::maps::make_plan(&app, me, b).await?;
+    let d = p.stops.last().expect("a route has stops");
+    sqlx::query(
+        "update groups set dest_name = $2, dest_lat = $3, dest_lng = $4, plan = $5 where id = $1",
+    )
+    .bind(id)
+    .bind(&d.name)
+    .bind(d.lat)
+    .bind(d.lng)
+    .bind(serde_json::to_string(&p)?)
+    .execute(&app.db)
+    .await?;
+    let text = format!("membagikan rute: {} ({:.0} km)", p.name, p.km);
+    system_message(&app, id, me, &text).await?;
     sync_hub(&app, id).await?;
     load_one(&app, me, id).await
 }
