@@ -57,8 +57,8 @@ pub fn Sheets() -> impl IntoView {
                 <Modal title="Acara" on_close=close><crate::community::EventSheet id/></Modal>
             }
             .into_any(),
-            Sheet::NewEvent(at) => view! {
-                <Modal title="Acara baru" on_close=close><crate::community::NewEventForm at/></Modal>
+            Sheet::NewEvent(at, info) => view! {
+                <Modal title=if info { "Info jalan" } else { "Acara baru" } on_close=close><crate::community::NewEventForm at info/></Modal>
             }
             .into_any(),
             Sheet::Spot(lat, lng) => view! {

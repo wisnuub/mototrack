@@ -183,6 +183,8 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
             title: String,
             when: String,
             live: bool,
+            official: bool,
+            poster: Option<String>,
             lat: f64,
             lng: f64,
         }
@@ -199,6 +201,8 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
                         title: e.spec.title.clone(),
                         when: community::when_short(&e.spec, now),
                         live: e.spec.starts_at <= now,
+                        official: e.by_official,
+                        poster: e.poster.map(community::poster_url),
                         lat: e.spec.place.lat,
                         lng: e.spec.place.lng,
                     }
@@ -894,6 +898,7 @@ fn MemberRow(id: Uuid, following: RwSignal<String>) -> impl IntoView {
                         {move || (id == st.my_id()).then_some(" (kamu)")}
                         <Show when=move || m.get().is_some_and(|m| m.owner)><Icon name="crown"/></Show>
                     </b>
+                    {move || m.get().and_then(|m| m.titles.first().copied()).map(|b| view! { <crate::community::TitleChip board=b/> })}
                     <small>{move || m.get().and_then(|m| m.bike_model)}</small>
                     <small class="state" class:moving=move || status.get().1>{move || status.get().0}</small>
                 </span>

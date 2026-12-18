@@ -4,13 +4,16 @@ use crate::{
     App,
     auth::{User, clean_name},
     error::{Result, bad, forbidden, not_found},
+    garage::check_jpeg,
     groups::{require_member, system_message},
     now_ms,
 };
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::IntoResponse,
     routing::{get, post, put},
 };
 use chrono::{DateTime, Utc};
@@ -27,11 +30,16 @@ pub fn router() -> Router<App> {
         .route("/events/{id}", get(one).delete(remove))
         .route("/events/{id}/going", put(going))
         .route("/events/{id}/report", post(report))
+        .route("/events/{id}/poster", post(set_poster))
+        .route("/posters/{id}", get(poster))
 }
 
 const HOUR: i64 = 3_600_000;
-/// Open public events per rider, so nobody floods the map.
+/// Open public events per rider, so nobody floods the map. Brands run more.
 const MAX_PUBLIC: i64 = 5;
+const MAX_PUBLIC_OFFICIAL: i64 = 30;
+/// Highest price anyone can mean, Rupiah.
+const MAX_PRICE: i64 = 100_000_000;
 /// Reports from different riders that take a public event down.
 const REPORTS: i64 = 3;
 
@@ -46,6 +54,10 @@ struct Row {
     lng: f64,
     starts_at: DateTime<Utc>,
     ends_at: DateTime<Utc>,
+    price: Option<i64>,
+    booking: Option<String>,
+    poster: Option<Uuid>,
+    by_official: bool,
     group_id: Option<Uuid>,
     group_name: Option<String>,
     user_id: Uuid,
@@ -84,11 +96,15 @@ impl From<Row> for Event {
                 starts_at: r.starts_at.timestamp_millis(),
                 ends_at: r.ends_at.timestamp_millis(),
                 group: r.group_id,
+                price: r.price,
+                booking: r.booking,
             },
             group_name: r.group_name,
             by: r.user_id,
             by_name: r.by_name,
             by_avatar: r.by_avatar,
+            by_official: r.by_official,
+            poster: r.poster,
             going: r.going,
             me_going: r.me_going,
             mine: r.mine,
@@ -97,11 +113,13 @@ impl From<Row> for Event {
 }
 
 /// Events I can see that are not over yet. Public ones only inside the area,
-/// unless one id is asked for; those of my groups wherever they are.
+/// unless one id is asked for; those of my groups wherever they are. Reports
+/// do not take down what an official account posts: those were checked.
 async fn load(app: &App, me: Uuid, only: Option<Uuid>, area: Option<&Area>) -> Result<Vec<Event>> {
     let a = area.map_or([0.0; 4], |a| [a.s, a.n, a.w, a.e]);
     let rows: Vec<Row> = sqlx::query_as(
         "select e.id, e.kind, e.title, e.note, e.place_name, e.lat, e.lng, e.starts_at, e.ends_at,
+                e.price, e.booking, ps.id as poster, u.official as by_official,
                 e.group_id, g.name as group_name, e.user_id, u.name as by_name, av.id as by_avatar,
                 (select count(*) from event_going x where x.event_id = e.id) as going,
                 exists(select 1 from event_going x where x.event_id = e.id and x.user_id = $1) as me_going,
@@ -110,10 +128,11 @@ async fn load(app: &App, me: Uuid, only: Option<Uuid>, area: Option<&Area>) -> R
          join users u on u.id = e.user_id
          left join groups g on g.id = e.group_id
          left join avatars av on av.user_id = e.user_id
+         left join event_posters ps on ps.event_id = e.id
          where e.ends_at > now()
            and ($2::uuid is null or e.id = $2)
            and case when e.group_id is null then
-                 (e.user_id = $1 or (select count(*) from event_reports r where r.event_id = e.id) < $7)
+                 (e.user_id = $1 or u.official or (select count(*) from event_reports r where r.event_id = e.id) < $7)
                  and ($2::uuid is not null or (e.lat between $3 and $4 and e.lng between $5 and $6))
                else exists(select 1 from members m where m.group_id = e.group_id and m.user_id = $1) end
          order by e.starts_at, e.id limit 300",
@@ -174,6 +193,36 @@ fn optional(s: Option<String>, max: usize) -> Result<Option<String>> {
     ))
 }
 
+/// A link that starts with https, or a phone number, kept as the digits
+/// WhatsApp wants: 08xx becomes 628xx.
+fn booking(s: Option<String>) -> Result<Option<String>> {
+    let Some(s) = s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let wrong = || bad("Reservasi diisi link https:// atau nomor WhatsApp");
+    if s.len() > 300 || s.chars().any(|c| c.is_control()) {
+        return Err(wrong());
+    }
+    if let Some(rest) = s.strip_prefix("https://") {
+        if rest.len() < 4 || !rest.contains('.') || s.chars().any(char::is_whitespace) {
+            return Err(wrong());
+        }
+        return Ok(Some(s));
+    }
+    let digits: String = s.chars().filter(char::is_ascii_digit).collect();
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_digit() || " +-().".contains(c))
+        || !(9..=15).contains(&digits.len())
+    {
+        return Err(wrong());
+    }
+    Ok(Some(match digits.strip_prefix('0') {
+        Some(rest) => format!("62{rest}"),
+        None => digits,
+    }))
+}
+
 fn time(ms: i64) -> Result<DateTime<Utc>> {
     DateTime::from_timestamp_millis(ms).ok_or_else(|| bad("Waktu tidak valid"))
 }
@@ -186,6 +235,20 @@ async fn create(
     let title = clean_name(&b.title, "Judul", 60)?;
     let note = optional(b.note, 500)?;
     let place = clean_name(&b.place.name, "Nama tempat", 80)?;
+    let official: bool = sqlx::query_scalar("select official from users where id = $1")
+        .bind(me)
+        .fetch_one(&app.db)
+        .await?;
+    let booking = booking(b.booking)?;
+    if booking.is_some() && !official {
+        return Err(bad("Link reservasi khusus akun resmi"));
+    }
+    if b.price.is_some_and(|p| !(0..=MAX_PRICE).contains(&p)) {
+        return Err(bad("Biaya tidak valid"));
+    }
+    if b.kind == EventKind::Info && (b.price.is_some() || booking.is_some()) {
+        return Err(bad("Info jalan tidak punya biaya atau reservasi"));
+    }
     if !valid_latlng(b.place.lat, b.place.lng) {
         return Err(bad("Lokasi tidak valid"));
     }
@@ -199,9 +262,10 @@ async fn create(
     if b.starts_at > now + 60 * 24 * HOUR || b.starts_at < now - 24 * HOUR {
         return Err(bad("Mulainya paling lambat 60 hari lagi"));
     }
-    if b.ends_at - b.starts_at > b.kind.max_hours() * HOUR {
+    if b.ends_at - b.starts_at > b.kind.max_hours(official) * HOUR {
         return Err(bad(match b.kind {
             EventKind::Info => "Info jalan paling lama 12 jam",
+            _ if official => "Acara paling lama 14 hari",
             _ => "Acara paling lama 3 hari",
         }));
     }
@@ -214,14 +278,21 @@ async fn create(
             .bind(me)
             .fetch_one(&app.db)
             .await?;
-            if open >= MAX_PUBLIC {
-                return Err(bad("Maksimal 5 acara publik yang masih berjalan"));
+            let max = if official {
+                MAX_PUBLIC_OFFICIAL
+            } else {
+                MAX_PUBLIC
+            };
+            if open >= max {
+                return Err(bad(format!(
+                    "Maksimal {max} acara publik yang masih berjalan"
+                )));
             }
         }
     }
     let id: Uuid = sqlx::query_scalar(
-        "insert into events (user_id, group_id, kind, title, note, place_name, lat, lng, starts_at, ends_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id",
+        "insert into events (user_id, group_id, kind, title, note, place_name, lat, lng, starts_at, ends_at, price, booking)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id",
     )
     .bind(me)
     .bind(b.group)
@@ -233,6 +304,8 @@ async fn create(
     .bind(b.place.lng)
     .bind(time(b.starts_at)?)
     .bind(time(b.ends_at)?)
+    .bind(b.price)
+    .bind(booking)
     .fetch_one(&app.db)
     .await?;
     // Whoever makes a ride or meetup goes. Road news collects thanks from others.
@@ -306,4 +379,46 @@ async fn report(
     .execute(&app.db)
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Only whoever made the event sets its poster.
+async fn set_poster(
+    State(app): State<App>,
+    User(me): User,
+    Path(id): Path<Uuid>,
+    jpeg: Bytes,
+) -> Result<Json<Event>> {
+    check_jpeg(&jpeg)?;
+    let e = load_one(&app, me, id).await?;
+    if e.by != me {
+        return Err(forbidden());
+    }
+    sqlx::query(
+        "insert into event_posters (event_id, jpeg) values ($1, $2)
+         on conflict (event_id) do update set id = gen_random_uuid(), jpeg = $2",
+    )
+    .bind(id)
+    .bind(&jpeg[..])
+    .execute(&app.db)
+    .await?;
+    Ok(Json(load_one(&app, me, id).await?))
+}
+
+/// Like bike photos: image tags cannot send a token, the random id is the key.
+async fn poster(State(app): State<App>, Path(id): Path<Uuid>) -> Result<impl IntoResponse> {
+    let jpeg: Vec<u8> = sqlx::query_scalar("select jpeg from event_posters where id = $1")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(not_found)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable",
+            ),
+        ],
+        jpeg,
+    ))
 }

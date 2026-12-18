@@ -231,7 +231,7 @@
       styleFor(dark).then((s) => theme === t && restyle(s)).catch(() => {});
     },
 
-    // [{id,kind,icon,title,when,live,lat,lng}]: stickers that say how long is left.
+    // [{id,kind,icon,title,when,live,official,poster,lat,lng}]: stickers that say how long is left.
     events(json) {
       if (!map) return;
       const seen = new Set();
@@ -251,7 +251,17 @@
           m = { n, title, when, marker: new maplibregl.Marker({ element: n, anchor: 'bottom' }).setLngLat([e.lng, e.lat]).addTo(map) };
           events.set(e.id, m);
         }
-        m.n.className = `event-pin ${e.kind}${e.live ? ' live' : ''}`;
+        m.n.className = `event-pin ${e.kind}${e.live ? ' live' : ''}${e.official ? ' brand' : ''}`;
+        // A poster says more than the icon. Set only when it changes.
+        const look = e.poster || e.icon;
+        if (m.look !== look) {
+          m.look = look;
+          const badge = m.n.querySelector('.event-pin-icon');
+          badge.classList.toggle('poster', !!e.poster);
+          badge.innerHTML = e.poster
+            ? `<img src="${e.poster}" alt="">`
+            : `<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#${e.icon}"></use></svg>`;
+        }
         m.n.setAttribute('aria-label', `${e.title}, ${e.when}`);
         m.title.textContent = e.title;
         m.when.textContent = e.when;

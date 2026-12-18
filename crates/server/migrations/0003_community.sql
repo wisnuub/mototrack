@@ -27,11 +27,25 @@ create table events (
   lng        double precision not null,
   starts_at  timestamptz not null,
   ends_at    timestamptz not null,
+  -- Rupiah per person, 0 is free, null not said.
+  price      bigint,
+  -- Where to book a place: a link or a WhatsApp number. Official accounts only.
+  booking    text,
   created_at timestamptz not null default now()
 );
 create index events_open on events (ends_at);
 create index on events (group_id);
 create index on events (user_id);
+
+-- A poster or banner. A new picture gets a new id.
+create table event_posters (
+  id       uuid primary key default gen_random_uuid(),
+  event_id uuid not null unique references events on delete cascade,
+  jpeg     bytea not null
+);
+
+-- Brands, clubs and dealers checked by hand: a badge, longer events, booking links.
+alter table users add column official boolean not null default false;
 
 create table event_going (
   event_id uuid not null references events on delete cascade,

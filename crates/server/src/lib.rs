@@ -10,6 +10,7 @@ pub mod maps;
 pub mod people;
 pub mod rides;
 pub mod speed;
+pub mod titles;
 pub mod ws;
 
 use axum::{
@@ -42,6 +43,7 @@ pub struct AppState {
     pub policy: attest::Policy,
     /// Serials of attestation certificates revoked by Google.
     pub revoked: RwLock<HashSet<String>>,
+    pub titles: titles::Titles,
 }
 pub type App = Arc<AppState>;
 
@@ -79,6 +81,7 @@ pub async fn state(db: PgPool, policy: attest::Policy) -> anyhow::Result<App> {
         maps: Default::default(),
         policy,
         revoked: Default::default(),
+        titles: Default::default(),
     });
     groups::load_all(&app).await?;
     Ok(app)

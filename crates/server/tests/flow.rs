@@ -354,6 +354,24 @@ async fn rides_and_hall_of_fame() {
         (hof.champions.len(), hof.champions[0].name.as_str()),
         (1, "Andi")
     );
+    // Last month's number one carries the titles this month.
+    api.state.titles.forget();
+    let hof = api.hof(&a.token, "distance", "month").await;
+    let boards: Vec<HofBoard> = hof.holders.iter().map(|h| h.board).collect();
+    assert_eq!(
+        boards,
+        [HofBoard::Distance, HofBoard::Longest, HofBoard::Days]
+    );
+    assert!(hof.holders.iter().all(|h| h.id == a.user.id));
+    let card: Rider = api
+        .call("GET", &format!("/riders/{}", a.user.id), &b.token, ())
+        .await;
+    assert_eq!(card.titles.len(), 3);
+    let g: Group = api
+        .call("GET", &format!("/groups/{}", g.id), &a.token, ())
+        .await;
+    let andi = g.members.iter().find(|m| m.id == a.user.id).unwrap();
+    assert_eq!(andi.titles[0], HofBoard::Distance);
 
     let _: Me = api
         .call(
@@ -1044,6 +1062,8 @@ async fn events_for_groups_and_everyone() {
         starts_at: now + hour,
         ends_at: now + 5 * hour,
         group,
+        price: None,
+        booking: None,
     };
     let near = "/events?s=-7&w=106&n=-6&e=107";
     let list = |t: String| {
@@ -1208,6 +1228,65 @@ async fn events_for_groups_and_everyone() {
     let gone = |l: Vec<Event>| !l.iter().any(|e| e.id == open.id);
     assert!(gone(list(c.token.clone()).await));
     assert!(!gone(list(a.token.clone()).await));
+
+    // Anyone says what it costs; only an official account links a booking.
+    let mut s = spec(EventKind::Meet, "Kopdar berbayar", -6.7, Some(g.id));
+    s.price = Some(25_000);
+    let paid: Event = api.call("POST", "/events", &a.token, &s).await;
+    assert_eq!((paid.spec.price, paid.by_official), (Some(25_000), false));
+    s.booking = Some("0812-3456-7890".into());
+    assert_eq!(
+        api.status("POST", "/events", &a.token, &s).await,
+        StatusCode::BAD_REQUEST
+    );
+    sqlx::query("update users set official = true where id = $1")
+        .bind(c.user.id)
+        .execute(&api.state.db)
+        .await
+        .unwrap();
+    let mut s = spec(EventKind::Ride, "Launching", -6.7, None);
+    s.booking = Some("0812-3456-7890".into());
+    s.ends_at = s.starts_at + 10 * 24 * hour;
+    let brand: Event = api.call("POST", "/events", &c.token, &s).await;
+    assert!(brand.by_official);
+    assert_eq!(brand.spec.booking.as_deref(), Some("6281234567890"));
+    for wrong in ["http://x.id", "javascript:alert(1)", "halo", "12"] {
+        s.booking = Some(wrong.into());
+        assert_eq!(
+            api.status("POST", "/events", &c.token, &s).await,
+            StatusCode::BAD_REQUEST,
+            "{wrong}"
+        );
+    }
+    // Reports do not take down what an official account posted.
+    for t in [&a.token, &b.token, &d.token] {
+        let _ = api
+            .status("POST", &format!("/events/{}/report", brand.id), t, ())
+            .await;
+    }
+    assert!(list(a.token.clone()).await.iter().any(|e| e.id == brand.id));
+    // The poster, from its maker only.
+    let poster = format!("/events/{}/poster", brand.id);
+    let jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 0];
+    assert_eq!(
+        api.raw("POST", &poster, &a.token, None, jpeg.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (code, body) = api.raw("POST", &poster, &c.token, None, jpeg.clone()).await;
+    assert_eq!(code, StatusCode::OK);
+    let e: Event = serde_json::from_slice(&body).unwrap();
+    let (code, got) = api
+        .raw(
+            "GET",
+            &format!("/posters/{}", e.poster.unwrap()),
+            "",
+            None,
+            vec![],
+        )
+        .await;
+    assert_eq!((code, got), (StatusCode::OK, jpeg));
 
     // Only the maker or the group's owner deletes.
     let path = format!("/events/{}", inner.id);

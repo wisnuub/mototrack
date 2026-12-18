@@ -82,21 +82,33 @@ async fn new_session(app: &App, user: Uuid) -> Result<Session> {
 }
 
 pub async fn load_me(app: &App, user: Uuid) -> Result<Me> {
-    let (id, name, username, email, hof_hidden, avatar) =
-        sqlx::query_as::<_, (Uuid, String, Option<String>, String, bool, Option<Uuid>)>(
-            "select u.id, u.name, u.username, u.email, u.hof_hidden, a.id
+    let (id, name, username, email, hof_hidden, avatar, official) = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            Option<String>,
+            String,
+            bool,
+            Option<Uuid>,
+            bool,
+        ),
+    >(
+        "select u.id, u.name, u.username, u.email, u.hof_hidden, a.id, u.official
              from users u left join avatars a on a.user_id = u.id where u.id = $1",
-        )
-        .bind(user)
-        .fetch_one(&app.db)
-        .await?;
+    )
+    .bind(user)
+    .fetch_one(&app.db)
+    .await?;
     Ok(Me {
+        titles: crate::titles::of(app, id).await?,
         id,
         name,
         username,
         email,
         hof_hidden,
         avatar,
+        official,
     })
 }
 

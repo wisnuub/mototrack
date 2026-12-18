@@ -698,7 +698,7 @@ dd { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; w
 .who small { color: var(--muted); }
 .who .avatar { width: 44px; height: 44px; }
 .btn.quiet { background: none; color: var(--muted); }
-.kinds-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.kinds-pick { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .kind-pick {
   display: grid; justify-items: center; gap: 6px; padding: 12px 6px; border-radius: 14px;
   background: var(--bg); font-weight: 800; font-size: .9rem; box-shadow: inset 0 0 0 2px var(--line);
@@ -805,6 +805,42 @@ dd { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; w
 .thanks-count .icon { width: 15px; height: 15px; color: #e0245e; }
 .btn.thanks small { color: inherit; opacity: .8; }
 .hof { display: grid; gap: 16px; }
-.community > .segments { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; }
-.community > .segments button { padding: 8px 12px; font-size: .92rem; gap: 5px; }
+.community > .segments { display: grid; grid-template-columns: 1fr 1fr; margin: 0; padding: 2px 0; }
+.community > .segments button { justify-content: center; padding: 9px 10px; font-size: .92rem; gap: 6px; }
 .community > .segments button .icon { width: 16px; height: 16px; }
+
+/* Official accounts, prices, posters */
+.official { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 7px 0 4px; border-radius: 10px; background: #e3effd; color: #0b5cc4; font-size: .74rem; font-weight: 800; vertical-align: 2px; white-space: nowrap; }
+.official .icon { width: 14px; height: 14px; }
+:root[data-theme="dark"] .official { background: #13304f; color: #8cc4ff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .official { background: #13304f; color: #8cc4ff; } }
+.event-row .by { display: flex; align-items: center; gap: 2px; }
+.event-row .by .official { margin: 0 4px 0 0; }
+.event-row.brand { box-shadow: inset 0 0 0 2px #2f7fe0; }
+.event-side .price { font-weight: 800; color: var(--ink); }
+.event-badge.poster { padding: 0; overflow: hidden; background: var(--raised); }
+.event-badge.poster img { width: 100%; height: 100%; object-fit: cover; }
+a.poster { display: block; margin: -4px 0 4px; border-radius: 14px; overflow: hidden; background: var(--bg); }
+a.poster img { display: block; width: 100%; max-height: 340px; object-fit: cover; }
+a.btn { text-decoration: none; }
+.who b { display: flex; align-items: center; flex-wrap: wrap; }
+.event-pin.brand { border-color: #2f7fe0; }
+.event-pin-icon.poster { overflow: hidden; background: #fff; }
+.event-pin-icon.poster img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Titles: last month's number ones */
+.title-chip { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 2px 8px 1px 6px; border-radius: 10px; background: #fff1c7; color: #7a4b00; font-size: .76rem; font-weight: 800; white-space: nowrap; }
+.title-chip .icon { width: 13px; height: 13px; }
+.title-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.title-chips small { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
+.member-text .title-chip .icon { color: inherit; }
+.sign span.title-chip { display: inline-flex; flex: none; margin: 2px 0; }
+.prize { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: #fff1c7; color: #5c3900; font-size: .9rem; }
+.prize .icon { flex: none; width: 22px; height: 22px; color: #c98a00; }
+:root[data-theme="dark"] .prize, :root[data-theme="dark"] .title-chip { background: #3d3214; color: #ffd978; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .prize, :root:not([data-theme="light"]) .title-chip { background: #3d3214; color: #ffd978; } }
+.holders { list-style: none; padding: 0; display: grid; gap: 8px; }
+.holders .row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 14px; background: var(--surface); }
+.holders .row-text { display: grid; gap: 2px; justify-items: start; }
+.holders .row-text small { color: var(--muted); }
+.holders .avatar { width: 44px; height: 44px; }

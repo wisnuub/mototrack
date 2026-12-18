@@ -639,7 +639,10 @@ pub fn PointMenu(lat: f64, lng: f64) -> impl IntoView {
         <Show when=move || st.current.get().is_some()>
             <button class="btn big" on:click=move |_| set_goal(st, Some(place()))><Icon name="flag"/>"Jadikan tujuan grup"</button>
         </Show>
-        <button class="btn big" on:click=move |_| st.sheet.set(Some(Sheet::NewEvent(Some(place()))))><Icon name="calendar"/>"Buat acara atau info di sini"</button>
+        <div class="row-buttons">
+            <button class="btn big" on:click=move |_| st.sheet.set(Some(Sheet::NewEvent(Some(place()), false)))><Icon name="calendar"/>"Buat acara"</button>
+            <button class="btn big" on:click=move |_| st.sheet.set(Some(Sheet::NewEvent(Some(place()), true)))><Icon name="triangle-alert"/>"Info jalan"</button>
+        </div>
     }
 }
 

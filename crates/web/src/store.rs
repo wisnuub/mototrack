@@ -41,8 +41,8 @@ pub enum Sheet {
     Weather,
     Intercom,
     Event(Uuid),
-    /// A new event, maybe at a spot held on the map.
-    NewEvent(Option<Place>),
+    /// A new event, maybe at a spot held on the map. True for road news.
+    NewEvent(Option<Place>, bool),
     /// What others may see of a rider.
     Rider(Uuid),
     /// A place where riders speed.

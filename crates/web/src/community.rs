@@ -6,7 +6,7 @@ use crate::{
     store::{Sheet, Store, Tab, store},
     ui::*,
 };
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
 use moto_shared::{api::*, geo::distance_m};
 use uuid::Uuid;
 use wasm_bindgen_futures::spawn_local;
@@ -91,6 +91,49 @@ async fn near(st: Store) -> api::Res<Vec<Event>> {
     .await
 }
 
+/// Price as people say it.
+pub fn price(p: i64) -> String {
+    if p == 0 {
+        "Gratis".into()
+    } else {
+        format!("Rp{}", fmt::num(p as f64, 0))
+    }
+}
+
+/// Where the booking button goes: the link itself, or a WhatsApp chat.
+fn booking_url(b: &str) -> String {
+    if b.starts_with("https://") {
+        b.to_string()
+    } else {
+        format!("https://wa.me/{b}")
+    }
+}
+
+pub fn poster_url(id: Uuid) -> String {
+    format!("/api/posters/{id}")
+}
+
+/// A title won last month, as a small chip.
+#[component]
+pub fn TitleChip(board: HofBoard) -> impl IntoView {
+    board
+        .title()
+        .map(|t| view! { <span class="title-chip"><Icon name="trophy"/>{t}</span> })
+}
+
+/// The mark of a brand, club or dealer checked by hand.
+#[component]
+pub fn Official() -> impl IntoView {
+    view! { <span class="official" title="Akun resmi"><Icon name="badge-check"/>"Resmi"</span> }
+}
+
+const PARTS: [(&str, &str); 4] = [
+    ("calendar", "Acara"),
+    ("triangle-alert", "Info jalan"),
+    ("gauge", "Rawan ngebut"),
+    ("trophy", "Hall of Fame"),
+];
+
 #[component]
 pub fn CommunityTab() -> impl IntoView {
     let part = RwSignal::new(0usize);
@@ -98,21 +141,23 @@ pub fn CommunityTab() -> impl IntoView {
         <section class="page community">
             <header class="page-head"><h1>"Komunitas"</h1></header>
             <div class="segments">
-                {[("calendar", "Acara"), ("triangle-alert", "Rawan ngebut"), ("trophy", "Hall of Fame")].into_iter().enumerate().map(|(i, (icon, label))| view! {
+                {PARTS.into_iter().enumerate().map(|(i, (icon, label))| view! {
                     <button aria-pressed=move || (part.get() == i).to_string() on:click=move |_| part.set(i)><Icon name=icon/>{label}</button>
                 }).collect_view()}
             </div>
             {move || match part.get() {
-                0 => view! { <Events/> }.into_any(),
-                1 => view! { <Speeding/> }.into_any(),
+                0 => view! { <Events info=false/> }.into_any(),
+                1 => view! { <Events info=true/> }.into_any(),
+                2 => view! { <Speeding/> }.into_any(),
                 _ => view! { <hof::HofBoards/> }.into_any(),
             }}
         </section>
     }
 }
 
+/// Rides and meetups, or road news.
 #[component]
-fn Events() -> impl IntoView {
+fn Events(info: bool) -> impl IntoView {
     let st = store();
     let list = RwSignal::new(None::<Result<Vec<Event>, String>>);
     let filter = RwSignal::new(0usize);
@@ -127,13 +172,21 @@ fn Events() -> impl IntoView {
         let f = filter.get();
         list.get().map(|r| {
             r.map(|l| {
-                l.into_iter()
+                let mut l: Vec<Event> = l
+                    .into_iter()
+                    .filter(|e| (e.spec.kind == EventKind::Info) == info)
                     .filter(|e| match f {
                         1 => e.spec.group.is_some(),
                         2 => e.spec.group.is_none(),
+                        3 => e.by_official,
                         _ => true,
                     })
-                    .collect::<Vec<_>>()
+                    .collect();
+                // The newest news first.
+                if info {
+                    l.sort_by_key(|e| std::cmp::Reverse(e.spec.starts_at));
+                }
+                l
             })
         })
     });
@@ -144,24 +197,50 @@ fn Events() -> impl IntoView {
             .and_then(Result::ok)
             .unwrap_or_default()
             .into_iter()
-            .filter(|e| (e.spec.starts_at <= now) == live)
+            .filter(|e| info || (e.spec.starts_at <= now) == live)
             .collect::<Vec<_>>()
     };
+    let filters: &[&str] = if info {
+        &["Semua", "Grupku", "Publik"]
+    } else {
+        &["Semua", "Grupku", "Publik", "Resmi"]
+    };
     view! {
-        <button class="btn primary big" on:click=move |_| st.sheet.set(Some(Sheet::NewEvent(None)))><Icon name="plus"/>"Buat acara atau info jalan"</button>
+        {if info {
+            view! {
+                <button class="btn primary big" on:click=move |_| st.sheet.set(Some(Sheet::NewEvent(None, true)))><Icon name="triangle-alert"/>"Kabarkan info jalan"</button>
+                <p class="hint">"Razia, banjir, kecelakaan, jalan rusak. Info yang membantu dapat terima kasih, dan yang paling banyak dapat gelar Pahlawan Jalan bulan depan."</p>
+            }.into_any()
+        } else {
+            view! {
+                <button class="btn primary big" on:click=move |_| st.sheet.set(Some(Sheet::NewEvent(None, false)))><Icon name="plus"/>"Buat acara"</button>
+            }.into_any()
+        }}
         <div class="periods">
-            {["Semua", "Grupku", "Publik"].into_iter().enumerate().map(|(i, l)| view! {
-                <button aria-pressed=move || (filter.get() == i).to_string() on:click=move |_| filter.set(i)>{l}</button>
+            {filters.iter().enumerate().map(|(i, l)| view! {
+                <button aria-pressed=move || (filter.get() == i).to_string() on:click=move |_| filter.set(i)>{*l}</button>
             }).collect_view()}
         </div>
         {move || match shown.get() {
-            None => view! { <p class="hint">"Memuat acara"</p> }.into_any(),
+            None => view! { <p class="hint">"Memuat"</p> }.into_any(),
             Some(Err(e)) => view! { <p class="hint">{e}</p> }.into_any(),
-            Some(Ok(l)) if l.is_empty() => view! {
-                <div class="empty">
-                    <h3>"Belum ada acara di sekitarmu"</h3>
-                    <p>"Ajak sunmori, kopdar, atau kabarkan info jalan seperti razia, banjir, dan jalan rusak. Acara publik tampil di peta semua rider sekitar sampai waktunya habis."</p>
-                </div>
+            Some(Ok(l)) if l.is_empty() => if info {
+                view! {
+                    <div class="empty">
+                        <h3>"Jalan sekitar aman"</h3>
+                        <p>"Belum ada info jalan di sekitarmu. Lihat razia atau banjir? Kabarkan, rider lain langsung melihatnya di peta."</p>
+                    </div>
+                }.into_any()
+            } else {
+                view! {
+                    <div class="empty">
+                        <h3>"Belum ada acara di sekitarmu"</h3>
+                        <p>"Ajak sunmori, touring atau kopdar. Acara publik tampil di peta semua rider sekitar sampai waktunya habis."</p>
+                    </div>
+                }.into_any()
+            },
+            Some(Ok(_)) if info => view! {
+                <EventList title="Info terbaru" list=Signal::derive(move || section(true))/>
             }.into_any(),
             Some(Ok(_)) => view! {
                 <EventList title="Sedang berlangsung" list=Signal::derive(move || section(true))/>
@@ -177,7 +256,7 @@ fn EventList(title: &'static str, list: Signal<Vec<Event>>) -> impl IntoView {
         <Show when=move || list.with(|l| !l.is_empty())>
             <h2>{title}</h2>
             <ul class="events">
-                <For each=move || list.get() key=|e| (e.id, e.going, e.me_going) let:e><EventRow e/></For>
+                <For each=move || list.get() key=|e| (e.id, e.going, e.me_going, e.poster) let:e><EventRow e/></For>
             </ul>
         </Show>
     }
@@ -198,18 +277,33 @@ fn EventRow(e: Event) -> impl IntoView {
             )
         })
         .unwrap_or_default();
+    let count = if e.spec.kind == EventKind::Info {
+        format!("{} terima kasih", e.going)
+    } else {
+        format!("{} ikut", e.going)
+    };
     view! {
         <li>
-            <button class="event-row" on:click=move |_| st.sheet.set(Some(Sheet::Event(id)))>
-                <span class=format!("event-badge {class}")><Icon name=icon/></span>
+            <button class="event-row" class:brand=e.by_official on:click=move |_| st.sheet.set(Some(Sheet::Event(id)))>
+                {match e.poster {
+                    Some(p) => view! { <span class="event-badge poster"><img src=poster_url(p) alt="" loading="lazy"/></span> }.into_any(),
+                    None => view! { <span class=format!("event-badge {class}")><Icon name=icon/></span> }.into_any(),
+                }}
                 <span class="row-text">
                     <b>{e.spec.title.clone()}</b>
                     <small class="when" class:live=move || line.get().0>{move || line.get().1}</small>
                     <small>{e.spec.place.name.clone()}{far}</small>
+                    {e.by_official.then(|| view! { <small class="by"><Official/>{e.by_name.clone()}</small> })}
                 </span>
                 <span class="event-side">
-                    <small class="tag">{e.group_name.clone().unwrap_or_else(|| kind.to_string())}</small>
-                    <small>{e.going}{if e.spec.kind == EventKind::Info { " terima kasih" } else { " ikut" }}</small>
+                    {match (&e.group_name, e.spec.kind) {
+                        (Some(g), _) => Some(g.clone()),
+                        // The road news tab says what it is already.
+                        (None, EventKind::Info) => None,
+                        (None, _) => Some(kind.to_string()),
+                    }.map(|t| view! { <small class="tag">{t}</small> })}
+                    {e.spec.price.map(|p| view! { <small class="price">{price(p)}</small> })}
+                    <small>{count}</small>
                 </span>
             </button>
         </li>
@@ -271,9 +365,16 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
             }
         })
     };
+    let got_poster = move |v: serde_json::Value| {
+        if let Ok(e) = serde_json::from_value::<Event>(v) {
+            ev.try_set(Some(e));
+            changed(st);
+        }
+    };
     move || {
         ev.get().map(|e| {
             let (icon, kind, class) = kind_info(e.spec.kind);
+            let info = e.spec.kind == EventKind::Info;
             let spec = e.spec.clone();
             let line = Memo::new(move |_| when(&spec, st.now.get()));
             let place = e.spec.place.clone();
@@ -291,8 +392,10 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
                 fmt::time(e.spec.ends_at)
             );
             let by = e.by;
+            let own = by == st.my_id();
             let public = e.spec.group.is_none();
             view! {
+                {e.poster.map(|p| view! { <a class="poster" href=poster_url(p) target="_blank"><img src=poster_url(p) alt="Poster acara"/></a> })}
                 <div class="event-head">
                     <span class=format!("event-badge big {class}")><Icon name=icon/></span>
                     <div>
@@ -303,15 +406,25 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
                 <p class="when big" class:live=move || line.get().0><Icon name="clock"/>{move || line.get().1}</p>
                 <p class="hint">{ends}</p>
                 <p class="place"><Icon name="map-pin"/>{place.name.clone()}</p>
+                {e.spec.price.map(|p| view! {
+                    <p class="place"><Icon name="banknote"/>{if p == 0 { "Gratis".to_string() } else { format!("{} per orang", price(p)) }}</p>
+                })}
                 {e.spec.note.clone().map(|n| view! { <p class="note">{n}</p> })}
+                {e.spec.booking.clone().map(|b| {
+                    let wa = !b.starts_with("https://");
+                    view! {
+                        <a class="btn primary big" href=booking_url(&b) target="_blank" rel="noopener nofollow">
+                            <Icon name="ticket"/>{if wa { "Reservasi lewat WhatsApp" } else { "Reservasi" }}
+                        </a>
+                    }
+                })}
                 <button class="who" on:click=move |_| st.sheet.set(Some(Sheet::Rider(by)))>
                     <span class="avatar"><Face avatar=e.by_avatar name=e.by_name.clone()/></span>
-                    <span><small>"Dibuat oleh"</small><b>{e.by_name.clone()}</b></span>
+                    <span><small>{if info { "Dikabarkan oleh" } else { "Dibuat oleh" }}</small><b>{e.by_name.clone()}{e.by_official.then(|| view! { <Official/> })}</b></span>
                     <Icon name="chevron-right"/>
                 </button>
                 <div class="row-buttons">
-                    {if e.spec.kind == EventKind::Info {
-                        let own = by == st.my_id();
+                    {if info {
                         view! {
                             <button class="btn big thanks" class:on=e.me_going disabled=own on:click=move |_| going()>
                                 <Icon name="heart"/>
@@ -321,7 +434,7 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
                         }.into_any()
                     } else {
                         view! {
-                            <button class="btn big" class:primary=!e.me_going on:click=move |_| going()>
+                            <button class="btn big" class:primary=!e.me_going && e.spec.booking.is_none() on:click=move |_| going()>
                                 <Icon name=if e.me_going { "check" } else { "plus" }/>
                                 {if e.me_going { "Ikut" } else { "Saya ikut" }}
                                 <small>{format!(" ({})", e.going)}</small>
@@ -336,9 +449,21 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
                     let (lat, lng) = (p2.lat, p2.lng);
                     set_timeout(move || map::fly_to(lat, lng), std::time::Duration::from_millis(150));
                 }><Icon name="map"/>"Lihat di peta"</button>
+                {own.then(|| view! {
+                    <PhotoPicker
+                        path=format!("/events/{id}/poster")
+                        class="btn"
+                        text=match (e.poster.is_some(), info) {
+                            (true, _) => "Ganti foto",
+                            (false, true) => "Tambah foto kejadian",
+                            (false, false) => "Tambah poster",
+                        }
+                        done=got_poster
+                    />
+                })}
                 <div class="row-buttons">
-                    {e.mine.then(|| view! { <ConfirmButton class="btn small" label="Hapus acara" text="Hapus acara" action=remove/> })}
-                    {(public && by != st.my_id()).then(|| view! {
+                    {e.mine.then(|| view! { <ConfirmButton class="btn small" label=if info { "Hapus info" } else { "Hapus acara" } text="Hapus" action=remove/> })}
+                    {(public && !own && !e.by_official).then(|| view! {
                         <button class="btn small quiet" on:click=move |_| report()><Icon name="flag"/>"Laporkan"</button>
                     })}
                 </div>
@@ -361,10 +486,18 @@ fn soon() -> (String, String) {
     )
 }
 
+/// A new ride or meetup, or road news when `info`.
 #[component]
-pub fn NewEventForm(at: Option<Place>) -> impl IntoView {
+pub fn NewEventForm(at: Option<Place>, info: bool) -> impl IntoView {
     let st = store();
-    let kind = RwSignal::new(EventKind::Ride);
+    let official = st
+        .me
+        .with_untracked(|m| m.as_ref().is_some_and(|m| m.official));
+    let kind = RwSignal::new(if info {
+        EventKind::Info
+    } else {
+        EventKind::Ride
+    });
     let title = RwSignal::new(String::new());
     let note = RwSignal::new(String::new());
     let place = RwSignal::new(at);
@@ -373,19 +506,31 @@ pub fn NewEventForm(at: Option<Place>) -> impl IntoView {
     let (d, t) = soon();
     let day = RwSignal::new(d);
     let time = RwSignal::new(t);
-    let hours = RwSignal::new(3i64);
+    let hours = RwSignal::new(if info { 2i64 } else { 3 });
+    // 0: not said, 1: free, 2: paid.
+    let pay = RwSignal::new(0usize);
+    let cost = RwSignal::new(String::new());
+    let booking = RwSignal::new(String::new());
     let groups = st.groups.get_untracked();
-    let audience = RwSignal::new(st.current.get_untracked().filter(|_| !groups.is_empty()));
+    // Road news helps everyone nearby; a ride is usually for the group.
+    let audience = RwSignal::new(
+        st.current
+            .get_untracked()
+            .filter(|_| !info && !groups.is_empty()),
+    );
     let busy = RwSignal::new(false);
-    let info = move || kind.get() == EventKind::Info;
-    // Road news starts now and lasts a few hours.
-    Effect::new(move |_| {
-        if info() {
-            hours.set(2)
-        } else if hours.get_untracked() < 3 {
-            hours.set(3)
-        }
-    });
+    // Uploaded once the event exists.
+    let picture = StoredValue::new_local(None::<web_sys::File>);
+    let picked = RwSignal::new(None::<String>);
+    let input = NodeRef::<html::Input>::new();
+    let choose = move |_| {
+        let f = input
+            .get_untracked()
+            .and_then(|i| i.files())
+            .and_then(|l| l.get(0));
+        picked.set(f.as_ref().map(|f| f.name()));
+        picture.set_value(f);
+    };
     let search = move || {
         let q = query.get_untracked();
         if q.trim().len() < 3 {
@@ -418,8 +563,7 @@ pub fn NewEventForm(at: Option<Place>) -> impl IntoView {
         let Some(p) = place.get_untracked() else {
             return st.toast("Pilih tempatnya dulu");
         };
-        let k = kind.get_untracked();
-        let starts = if k == EventKind::Info {
+        let starts = if info {
             fmt::now()
         } else {
             let at = js_sys::Date::new(
@@ -431,19 +575,41 @@ pub fn NewEventForm(at: Option<Place>) -> impl IntoView {
             }
             at as i64
         };
-        let note = Some(note.get_untracked()).filter(|n| !n.trim().is_empty());
+        let price = match pay.get_untracked() {
+            1 => Some(0),
+            2 => match parse_int(&cost.get_untracked()).filter(|c| *c > 0) {
+                Some(c) => Some(c as i64),
+                None => return st.toast("Isi biayanya, atau pilih Gratis"),
+            },
+            _ => None,
+        };
+        let some = |s: RwSignal<String>| Some(s.get_untracked()).filter(|s| !s.trim().is_empty());
         let b = EventSpec {
-            kind: k,
+            kind: kind.get_untracked(),
             title: title.get_untracked(),
-            note,
+            note: some(note),
             place: p,
             starts_at: starts,
             ends_at: starts + hours.get_untracked() * HOUR,
             group: audience.get_untracked(),
+            price,
+            booking: some(booking),
         };
         busy.set(true);
         spawn_local(async move {
             let r = api::post::<Event>("/events", &b).await;
+            if let (Ok(e), Some(f)) = (&r, picture.get_value()) {
+                match small_jpeg(&f).await {
+                    Some(jpeg) => {
+                        if let Err(err) =
+                            api::upload::<Event>(&format!("/events/{}/poster", e.id), jpeg).await
+                        {
+                            st.failed(err);
+                        }
+                    }
+                    None => st.toast("Foto tidak bisa dibaca, acaranya tetap dibuat"),
+                }
+            }
             busy.try_set(false);
             match r {
                 Ok(e) => {
@@ -454,39 +620,48 @@ pub fn NewEventForm(at: Option<Place>) -> impl IntoView {
             }
         });
     };
-    let lengths = move || -> Vec<(i64, &'static str)> {
-        if info() {
-            vec![
-                (1, "1 jam"),
-                (2, "2 jam"),
-                (4, "4 jam"),
-                (8, "8 jam"),
-                (12, "12 jam"),
-            ]
-        } else {
-            vec![
-                (2, "2 jam"),
-                (3, "3 jam"),
-                (6, "6 jam"),
-                (12, "12 jam"),
-                (24, "1 hari"),
-                (48, "2 hari"),
-            ]
+    let lengths: Vec<(i64, &'static str)> = if info {
+        vec![
+            (1, "1 jam"),
+            (2, "2 jam"),
+            (4, "4 jam"),
+            (8, "8 jam"),
+            (12, "12 jam"),
+        ]
+    } else {
+        let mut l = vec![
+            (2, "2 jam"),
+            (3, "3 jam"),
+            (6, "6 jam"),
+            (12, "12 jam"),
+            (24, "1 hari"),
+            (48, "2 hari"),
+            (72, "3 hari"),
+        ];
+        if official {
+            l.extend([(7 * 24, "7 hari"), (14 * 24, "14 hari")]);
         }
+        l
     };
     view! {
         <form class="stack" on:submit=move |e| { e.prevent_default(); if !busy.get_untracked() { save() } }>
-            <div class="kinds-pick">
-                {[EventKind::Ride, EventKind::Meet, EventKind::Info].map(|k| {
-                    let (icon, label, class) = kind_info(k);
-                    view! {
-                        <button type="button" class=format!("kind-pick {class}") aria-pressed=move || (kind.get() == k).to_string() on:click=move |_| kind.set(k)>
-                            <Icon name=icon/>{label}
-                        </button>
-                    }
-                })}
-            </div>
-            <Field label=if info() { "Apa yang terjadi?" } else { "Nama acara" } value=title max=60 hint="Misalnya: Sunmori ke Puncak, Kopdar malam Minggu, Razia di Jalan Raya Bogor"/>
+            {(!info).then(|| view! {
+                <div class="kinds-pick">
+                    {[EventKind::Ride, EventKind::Meet].map(|k| {
+                        let (icon, label, class) = kind_info(k);
+                        view! {
+                            <button type="button" class=format!("kind-pick {class}") aria-pressed=move || (kind.get() == k).to_string() on:click=move |_| kind.set(k)>
+                                <Icon name=icon/>{label}
+                            </button>
+                        }
+                    })}
+                </div>
+            })}
+            {if info {
+                view! { <Field label="Apa yang terjadi?" value=title max=60 hint="Misalnya: Razia di Jalan Raya Bogor, banjir di underpass, jalan berlubang"/> }.into_any()
+            } else {
+                view! { <Field label="Nama acara" value=title max=60 hint="Misalnya: Sunmori ke Puncak, Kopdar malam Minggu, Launching motor baru"/> }.into_any()
+            }}
             <div class="field">
                 <span>"Tempat"</span>
                 {move || place.get().map(|p| view! {
@@ -515,26 +690,47 @@ pub fn NewEventForm(at: Option<Place>) -> impl IntoView {
                             }><span class="row-text"><b>{h.0.name.clone()}</b><small>{h.1.clone()}</small></span></button></li>
                         </For>
                     </ul>
-                    <small>"Atau tahan jari di peta lalu pilih Buat acara di sini."</small>
+                    <small>"Atau tahan jari di peta lalu pilih di sana."</small>
                 </Show>
             </div>
-            <Show when=move || !info()>
+            {(!info).then(|| view! {
                 <div class="two">
                     <Field label="Tanggal" value=day kind="date"/>
                     <Field label="Jam mulai" value=time kind="time"/>
                 </div>
-            </Show>
+            })}
             <div class="field">
-                <span>{move || if info() { "Tampil selama" } else { "Lamanya" }}</span>
+                <span>{if info { "Tampil selama" } else { "Lamanya" }}</span>
                 <div class="periods wrap">
-                    {move || lengths().into_iter().map(|(h, l)| view! {
+                    {lengths.into_iter().map(|(h, l)| view! {
                         <button type="button" aria-pressed=move || (hours.get() == h).to_string() on:click=move |_| hours.set(h)>{l}</button>
                     }).collect_view()}
                 </div>
             </div>
+            {(!info).then(|| view! {
+                <div class="field">
+                    <span>"Biaya per orang"</span>
+                    <div class="periods wrap">
+                        {["Tidak disebut", "Gratis", "Berbayar"].into_iter().enumerate().map(|(i, l)| view! {
+                            <button type="button" aria-pressed=move || (pay.get() == i).to_string() on:click=move |_| pay.set(i)>{l}</button>
+                        }).collect_view()}
+                    </div>
+                </div>
+                <Show when=move || pay.get() == 2>
+                    <Field label="Berapa (Rp)" value=cost inputmode="numeric" max=11/>
+                </Show>
+            })}
+            {(!info && official).then(|| view! {
+                <Field label="Reservasi (opsional)" value=booking inputmode="url" max=300 hint="Link https:// atau nomor WhatsApp untuk daftar"/>
+            })}
             <label class="field">
                 <span>"Keterangan (opsional)"</span>
                 <textarea maxlength=500 rows=3 prop:value=note on:input=move |e| note.set(event_target_value(&e))></textarea>
+            </label>
+            <label class="photo-add wide" class:chosen=move || picked.get().is_some()>
+                <Icon name="image-plus"/>
+                <span>{move || picked.get().unwrap_or_else(|| if info { "Foto kejadian (opsional)".into() } else { "Poster atau banner (opsional)".into() })}</span>
+                <input type="file" accept="image/*" node_ref=input on:change=choose/>
             </label>
             <label class="field">
                 <span>"Siapa yang bisa lihat"</span>
@@ -546,12 +742,12 @@ pub fn NewEventForm(at: Option<Place>) -> impl IntoView {
                     }).collect_view()}
                 </select>
             </label>
-            <button class="btn primary big" disabled=busy>{move || if info() { "Kabarkan" } else { "Buat acara" }}</button>
+            <button class="btn primary big" disabled=busy>{if info { "Kabarkan" } else { "Buat acara" }}</button>
         </form>
     }
 }
 
-/// What others may see of a rider: face, bikes and modifications.
+/// What others may see of a rider: face, titles, bikes and modifications.
 #[component]
 pub fn RiderSheet(id: Uuid) -> impl IntoView {
     let st = store();
@@ -572,12 +768,18 @@ pub fn RiderSheet(id: Uuid) -> impl IntoView {
             <div class="rider-head">
                 <span class="avatar big"><Face avatar=r.avatar name=r.name.clone()/></span>
                 <div>
-                    <h3>{r.name.clone()}</h3>
+                    <h3>{r.name.clone()}{r.official.then(|| view! { <Official/> })}</h3>
                     <small>{r.username.clone().map(|u| format!("@{u}"))}</small>
                     {r.verified_km.map(|k| view! { <small><b>{fmt::num(k, 0)}</b>" km terverifikasi"</small> })}
                     {(r.thanks > 0).then(|| view! { <small class="thanks-count"><Icon name="heart"/><b>{r.thanks}</b>" terima kasih untuk info jalannya"</small> })}
                 </div>
             </div>
+            {(!r.titles.is_empty()).then(|| view! {
+                <div class="title-chips">
+                    {r.titles.iter().map(|b| view! { <TitleChip board=*b/> }).collect_view()}
+                    <small>"Gelar juara 1 bulan lalu"</small>
+                </div>
+            })}
             {if r.bikes.is_empty() {
                 view! { <p class="hint">"Belum ada motor di garasinya."</p> }.into_any()
             } else {

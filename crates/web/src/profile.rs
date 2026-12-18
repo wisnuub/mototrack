@@ -41,9 +41,19 @@ pub fn MeTab() -> impl IntoView {
                 <div>
                     <h1>{move || st.me.with(|m| m.as_ref().map(|m| m.name.clone()))}</h1>
                     <small>{move || st.me.with(|m| m.as_ref().and_then(|m| m.username.clone()).map(|u| format!("@{u}")))}</small>
+                    {move || st.me.with(|m| m.as_ref().is_some_and(|m| m.official)).then(|| view! { <crate::community::Official/> })}
                 </div>
                 <p class="total"><b>{move || fmt::num(counted(), 0)}</b>" km terverifikasi"</p>
             </header>
+            {move || {
+                let t = st.me.with(|m| m.as_ref().map(|m| m.titles.clone()).unwrap_or_default());
+                (!t.is_empty()).then(|| view! {
+                    <div class="title-chips">
+                        {t.into_iter().map(|b| view! { <crate::community::TitleChip board=b/> }).collect_view()}
+                        <small>"Gelarmu bulan ini, dari juara 1 bulan lalu"</small>
+                    </div>
+                })
+            }}
             <DeviceCard/>
             <h2>"Riwayat ride"</h2>
             {move || match rides.get() {

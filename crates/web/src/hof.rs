@@ -2,7 +2,9 @@
 //! distances on the right.
 
 use crate::{
-    api, fmt,
+    api,
+    community::TitleChip,
+    fmt,
     store::{Sheet, store},
     ui::*,
 };
@@ -10,13 +12,17 @@ use leptos::prelude::*;
 use moto_shared::api::*;
 use wasm_bindgen_futures::spawn_local;
 
-const BOARDS: [(&str, &str); 5] = [
-    ("distance", "Total jarak"),
-    ("longest", "Ride terjauh"),
-    ("days", "Paling rajin"),
-    ("helpers", "Paling membantu"),
-    ("groups", "Grup"),
+const BOARDS: [(&str, &str, HofBoard); 5] = [
+    ("distance", "Total jarak", HofBoard::Distance),
+    ("longest", "Ride terjauh", HofBoard::Longest),
+    ("days", "Paling rajin", HofBoard::Days),
+    ("helpers", "Paling membantu", HofBoard::Helpers),
+    ("groups", "Grup", HofBoard::Groups),
 ];
+
+fn board_name(b: HofBoard) -> &'static str {
+    BOARDS.iter().find(|x| x.2 == b).map_or("", |x| x.1)
+}
 const PERIODS: [(&str, &str); 3] = [
     ("month", "Bulan ini"),
     ("year", "Tahun ini"),
@@ -57,10 +63,20 @@ pub fn HofBoards() -> impl IntoView {
                     <button aria-pressed=move || (period.get() == i).to_string() on:click=move |_| period.set(i)>{p.1}</button>
                 }).collect_view()}
             </div>
+            {move || {
+                let prize = BOARDS[board.get()].2.title().filter(|_| period.get() == 0);
+                prize.map(|t| view! {
+                    <p class="prize"><Icon name="trophy"/><span>"Juara 1 bulan ini dapat gelar "<b>{t}</b>" sepanjang bulan depan."</span></p>
+                })
+            }}
             {move || match data.get() {
                 None => view! { <div class="sign blank"><p>"Memuat papan"</p></div> }.into_any(),
                 Some((_, Err(e))) => view! { <p class="hint center">{e}</p> }.into_any(),
-                Some((b, Ok(h))) => view! { <Board rows=h.rows board=BOARDS[b].0/> <Champions list=h.champions/> }.into_any(),
+                Some((b, Ok(h))) => view! {
+                    <Board rows=h.rows board=BOARDS[b].0/>
+                    <Holders list=h.holders/>
+                    <Champions list=h.champions/>
+                }.into_any(),
             }}
             <div class="fair">
                 <Icon name="shield-check"/>
@@ -110,7 +126,11 @@ fn Board(rows: Vec<HofRow>, board: &'static str) -> impl IntoView {
                     (None, Some(b)) => view! { <BrandTile id=b paper=true/> }.into_any(),
                     _ => ().into_any(),
                 }}
-                <span><b>{r.name}</b>{r.detail.map(|d| view! { <small>{d}</small> })}</span>
+                <span>
+                    <b>{r.name}</b>
+                    {r.titles.first().map(|b| view! { <TitleChip board=*b/> })}
+                    {r.detail.map(|d| view! { <small>{d}</small> })}
+                </span>
                 <strong>{value}<small>{unit}</small></strong>
             </li>
         }
@@ -121,6 +141,34 @@ fn Board(rows: Vec<HofRow>, board: &'static str) -> impl IntoView {
         {(board == "helpers").then(|| view! { <p class="hint">"Terima kasih dari rider lain untuk info jalan yang dibagikan: razia, banjir, jalan rusak."</p> })}
     }
     .into_any()
+}
+
+/// This month's title holders, won on last month's boards.
+#[component]
+fn Holders(list: Vec<Holder>) -> impl IntoView {
+    let st = store();
+    (!list.is_empty()).then(|| {
+        view! {
+            <h2>"Pemegang gelar bulan ini"</h2>
+            <ul class="holders">
+                {list.into_iter().map(|h| {
+                    let id = h.id;
+                    view! {
+                        <li>
+                            <button class="row" on:click=move |_| st.sheet.set(Some(Sheet::Rider(id)))>
+                                <span class="avatar"><Face avatar=h.avatar name=h.name.clone()/></span>
+                                <span class="row-text">
+                                    <TitleChip board=h.board/>
+                                    <b>{h.name}</b>
+                                    <small>{format!("Juara {} bulan lalu", board_name(h.board).to_lowercase())}</small>
+                                </span>
+                            </button>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        }
+    })
 }
 
 #[component]

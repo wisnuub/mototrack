@@ -19,6 +19,28 @@ async fn main() -> anyhow::Result<()> {
 
     let url = env::var("DATABASE_URL").context("DATABASE_URL is not set")?;
     let db = open_db(&url, &var("DB_SCHEMA", "moto")).await?;
+
+    // `moto-server official <username or email> [off]`: marks a brand, club
+    // or dealer as checked by hand.
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let [cmd, who, rest @ ..] = &args[..]
+        && cmd == "official"
+    {
+        let on = !matches!(rest, [x] if x == "off");
+        let name: Option<String> = sqlx::query_scalar(
+            "update users set official = $2 where lower(username) = lower($1) or lower(email) = lower($1)
+             returning name",
+        )
+        .bind(who)
+        .bind(on)
+        .fetch_optional(&db)
+        .await?;
+        match name {
+            Some(n) => println!("{n}: official = {on}"),
+            None => anyhow::bail!("no user {who}"),
+        }
+        return Ok(());
+    }
     let certs = var("APP_CERT_SHA256", "")
         .split(',')
         .map(|s| s.trim().replace(':', ""))

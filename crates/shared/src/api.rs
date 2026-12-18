@@ -36,6 +36,11 @@ pub struct Me {
     /// Profile photo, see `avatar_url` in the web app.
     #[serde(default)]
     pub avatar: Option<Uuid>,
+    #[serde(default)]
+    pub official: bool,
+    /// Titles won last month.
+    #[serde(default)]
+    pub titles: Vec<HofBoard>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +92,9 @@ pub struct Member {
     /// Last shared position, absent when the rider is hidden.
     pub last: Option<RiderPos>,
     pub sos: bool,
+    /// Titles won last month.
+    #[serde(default)]
+    pub titles: Vec<HofBoard>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -274,10 +282,12 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    /// Longest an event of this kind may last, hours.
-    pub fn max_hours(self) -> i64 {
+    /// Longest an event of this kind may last, hours. Official accounts run
+    /// expos and launches over two weeks.
+    pub fn max_hours(self, official: bool) -> i64 {
         match self {
             EventKind::Info => 12,
+            _ if official => 14 * 24,
             _ => 72,
         }
     }
@@ -296,6 +306,12 @@ pub struct EventSpec {
     /// Only this group sees it. None: everyone nearby.
     #[serde(default)]
     pub group: Option<Uuid>,
+    /// Rupiah per person: 0 is free, None not said.
+    #[serde(default)]
+    pub price: Option<i64>,
+    /// Where to book: an https link or a WhatsApp number. Official accounts only.
+    #[serde(default)]
+    pub booking: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -307,6 +323,11 @@ pub struct Event {
     pub by: Uuid,
     pub by_name: String,
     pub by_avatar: Option<Uuid>,
+    /// Made by a brand or club checked by hand.
+    #[serde(default)]
+    pub by_official: bool,
+    #[serde(default)]
+    pub poster: Option<Uuid>,
     /// Going to a ride or meetup; for road news, thanks.
     pub going: i64,
     pub me_going: bool,
@@ -331,6 +352,11 @@ pub struct Rider {
     /// Thanks for the road news this rider shared.
     #[serde(default)]
     pub thanks: i64,
+    #[serde(default)]
+    pub official: bool,
+    /// Titles won last month.
+    #[serde(default)]
+    pub titles: Vec<HofBoard>,
     pub bikes: Vec<RiderBike>,
 }
 
@@ -469,6 +495,37 @@ pub enum HofBoard {
     Helpers,
 }
 
+impl HofBoard {
+    /// Boards whose winner of last month carries a title through this month.
+    pub const TITLED: [HofBoard; 4] = [
+        HofBoard::Distance,
+        HofBoard::Longest,
+        HofBoard::Days,
+        HofBoard::Helpers,
+    ];
+
+    /// The title last month's number one carries.
+    pub fn title(self) -> Option<&'static str> {
+        match self {
+            HofBoard::Distance => Some("Touring Master"),
+            HofBoard::Longest => Some("Penjelajah"),
+            HofBoard::Days => Some("Rider Rajin"),
+            HofBoard::Helpers => Some("Pahlawan Jalan"),
+            HofBoard::Groups => None,
+        }
+    }
+}
+
+/// Who carries a title this month.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Holder {
+    pub board: HofBoard,
+    pub id: Uuid,
+    pub name: String,
+    pub avatar: Option<Uuid>,
+    pub value: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HofPeriod {
@@ -488,6 +545,8 @@ pub struct HofRow {
     pub avatar: Option<Uuid>,
     pub value: f64,
     pub me: bool,
+    #[serde(default)]
+    pub titles: Vec<HofBoard>,
 }
 
 /// Winner of a finished month.
@@ -505,6 +564,9 @@ pub struct Champion {
 pub struct Hof {
     pub rows: Vec<HofRow>,
     pub champions: Vec<Champion>,
+    /// This month's title holders, from last month's boards.
+    #[serde(default)]
+    pub holders: Vec<Holder>,
 }
 
 #[cfg(test)]

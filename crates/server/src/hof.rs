@@ -121,7 +121,10 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
     )
     .fetch_all(&app.db)
     .await?;
+    let holders = crate::titles::holders(&app).await?;
+    let titles = crate::titles::by_rider(&app).await?;
     Ok(Json(Hof {
+        holders: holders.to_vec(),
         rows: rows
             .into_iter()
             .map(|r| HofRow {
@@ -133,6 +136,10 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
                 bike_brand: r.brand,
                 avatar: r.avatar,
                 value: r.value,
+                titles: match q.board {
+                    HofBoard::Groups => Vec::new(),
+                    _ => titles.get(&r.id).cloned().unwrap_or_default(),
+                },
             })
             .collect(),
         champions: champions

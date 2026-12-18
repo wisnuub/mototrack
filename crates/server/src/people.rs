@@ -88,15 +88,20 @@ struct ModRow {
 /// Name, photo, bikes and their modifications. Plates, costs, notes and shop
 /// links stay private.
 async fn rider(State(app): State<App>, User(_): User, Path(id): Path<Uuid>) -> Result<Json<Rider>> {
-    let (name, username, hidden, avatar): (String, Option<String>, bool, Option<Uuid>) =
-        sqlx::query_as(
-            "select u.name, u.username, u.hof_hidden, a.id
+    let (name, username, hidden, avatar, official): (
+        String,
+        Option<String>,
+        bool,
+        Option<Uuid>,
+        bool,
+    ) = sqlx::query_as(
+        "select u.name, u.username, u.hof_hidden, a.id, u.official
              from users u left join avatars a on a.user_id = u.id where u.id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&app.db)
-        .await?
-        .ok_or_else(not_found)?;
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(not_found)?;
     let km: f64 = sqlx::query_scalar(
         "select coalesce(sum(distance_m), 0)::float8 / 1000 from rides
          where user_id = $1 and verdict = 'verified'",
@@ -144,6 +149,8 @@ async fn rider(State(app): State<App>, User(_): User, Path(id): Path<Uuid>) -> R
         avatar,
         verified_km: (!hidden).then_some(km),
         thanks,
+        official,
+        titles: crate::titles::of(&app, id).await?,
         bikes: bikes
             .into_iter()
             .map(|b| RiderBike {

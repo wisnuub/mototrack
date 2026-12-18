@@ -131,6 +131,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
     .fetch_all(&app.db)
     .await?;
     let now = now_ms();
+    let titles = crate::titles::by_rider(app).await?;
     let mut members: HashMap<Uuid, Vec<MemberRow>> = HashMap::new();
     for r in rows {
         members.entry(r.group_id).or_default().push(r);
@@ -154,6 +155,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
                     bike_photo: m.photo,
                     avatar: m.avatar,
                     sos: m.sos,
+                    titles: titles.get(&m.id).cloned().unwrap_or_default(),
                 })
                 .collect(),
             id: g.id,
