@@ -1,7 +1,7 @@
 //! Map screen: riders on the map, everything else in the sheet below it.
 
 use crate::{
-    api, catalog, fmt, map, native,
+    api, catalog, community, fmt, map, native,
     nav::{self, NavBanner, NavPanel},
     planner::{self, PlanRow, Planner},
     store::{Sheet, Store, Tab, store},
@@ -23,7 +23,7 @@ struct Pin {
     id: Uuid,
     name: String,
     initials: String,
-    /// Bike photo, or the brand's logo.
+    /// Profile photo, bike photo, or the brand's logo.
     face: Option<String>,
     photo: bool,
     lat: f64,
@@ -42,12 +42,33 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
         }
     });
     let roads = RwSignal::new(Vec::<HeatCell>::new());
-    let moved = Closure::<dyn Fn()>::new(move || load_roads(st, roads, false));
     let follow = Closure::<dyn Fn(String)>::new(move |id| following.set(id));
-    map::init("map", untrack(|| st.dark()), &pick, &follow, &moved);
+    let moved = Closure::<dyn Fn()>::new(move || {
+        load_roads(st, roads, false);
+        load_events(st);
+    });
+    let opened = Closure::<dyn Fn(String)>::new(move |id: String| {
+        if let Ok(id) = id.parse() {
+            st.sheet.set(Some(Sheet::Event(id)));
+        }
+    });
+    let spotted = Closure::<dyn Fn(f64, f64)>::new(move |lat, lng| {
+        st.sheet.set(Some(Sheet::Spot(lat, lng)));
+    });
+    map::init(
+        "map",
+        untrack(|| st.dark()),
+        &pick,
+        &follow,
+        &moved,
+        &opened,
+        &spotted,
+    );
     pick.forget();
     follow.forget();
     moved.forget();
+    opened.forget();
+    spotted.forget();
     nav::init(st);
 
     Effect::new(move |_| map::theme(st.dark()));
@@ -83,7 +104,14 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
                     .me
                     .with(|m| m.as_ref().map(|m| m.name.clone()).unwrap_or_default()),
             };
-            let photo = m.and_then(|m| m.bike_photo).map(photo_url);
+            // My own dot also before any group knows my face.
+            let avatar = match m {
+                Some(m) => m.avatar,
+                None => st.me.with(|m| m.as_ref().and_then(|m| m.avatar)),
+            };
+            let photo = avatar
+                .map(avatar_url)
+                .or_else(|| m.and_then(|m| m.bike_photo).map(photo_url));
             Pin {
                 id: m.map_or(me, |m| m.id),
                 name: fmt::first_name(&name).into(),
@@ -137,6 +165,61 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
     });
     Effect::new(move |_| {
         roads.with(|r| map::heat(&serde_json::to_string(r).expect("serializable")))
+    });
+    Effect::new(move |_| {
+        st.event_rev.get();
+        load_events(st);
+    });
+    // Stickers on the map; the clock ticks every few seconds, the text once a minute.
+    let minute = Memo::new(move |_| st.now.get() / 60_000);
+    Effect::new(move |_| {
+        let now = minute.get() * 60_000;
+        let alone = st.track.with(Option::is_some);
+        #[derive(Serialize)]
+        struct Sticker {
+            id: Uuid,
+            kind: &'static str,
+            icon: &'static str,
+            title: String,
+            when: String,
+            live: bool,
+            lat: f64,
+            lng: f64,
+        }
+        let list: Vec<Sticker> = st.events.with(|l| {
+            l.iter()
+                // What happens this week; the community page lists the rest.
+                .filter(|e| !alone && e.spec.starts_at - now < 7 * 86_400_000)
+                .map(|e| {
+                    let (icon, _, kind) = community::kind_info(e.spec.kind);
+                    Sticker {
+                        id: e.id,
+                        kind,
+                        icon,
+                        title: e.spec.title.clone(),
+                        when: community::when_short(&e.spec, now),
+                        live: e.spec.starts_at <= now,
+                        lat: e.spec.place.lat,
+                        lng: e.spec.place.lng,
+                    }
+                })
+                .collect()
+        });
+        map::events(&serde_json::to_string(&list).expect("serializable"));
+    });
+}
+
+/// Events in view: public ones nearby and my groups' wherever they are.
+fn load_events(st: Store) {
+    let [s, w, n, e] = map::bounds();
+    if n - s > 6.0 || e - w > 6.0 || n == s {
+        return;
+    }
+    spawn_local(async move {
+        let path = format!("/events?s={s:.4}&w={w:.4}&n={n:.4}&e={e:.4}");
+        if let Ok(l) = api::get::<Vec<Event>>(&path).await {
+            st.events.set(l);
+        }
     });
 }
 
@@ -215,14 +298,16 @@ fn draw_routes(st: Store) {
     });
 }
 
-/// Popular roads in view. `first` explains an empty map.
+/// Popular roads and where riders speed, in view. `first` explains an empty map.
 fn load_roads(st: Store, roads: RwSignal<Vec<HeatCell>>, first: bool) {
     if !st.roads.get_untracked() {
+        map::spots("");
         return;
     }
     let [s, w, n, e] = map::bounds();
     if n - s > 3.0 || e - w > 3.0 {
         roads.set(vec![]);
+        map::spots("");
         if first {
             st.toast("Perbesar peta untuk melihat jalan populer");
         }
@@ -234,10 +319,31 @@ fn load_roads(st: Store, roads: RwSignal<Vec<HeatCell>>, first: bool) {
             return;
         };
         if first && r.is_empty() {
-            st.toast("Belum ada jalan populer di sini. Muncul setelah dilewati minimal 3 rider.");
+            st.toast("Belum ada jalan ramai atau rawan ngebut di sini.");
         }
         if st.roads.get_untracked() {
             roads.set(r);
+        }
+        let Ok(spots) = api::get::<Vec<SpeedSpot>>(&path.replace("/heat", "/speeding")).await
+        else {
+            return;
+        };
+        #[derive(Serialize)]
+        struct Sign {
+            lat: f64,
+            lng: f64,
+            speeders: i64,
+        }
+        let signs: Vec<Sign> = spots
+            .into_iter()
+            .map(|s| Sign {
+                lat: s.lat,
+                lng: s.lng,
+                speeders: s.speeders,
+            })
+            .collect();
+        if st.roads.get_untracked() {
+            map::spots(&serde_json::to_string(&signs).expect("serializable"));
         }
     });
 }
@@ -378,6 +484,13 @@ pub fn MapTab(following: RwSignal<String>) -> impl IntoView {
             </span>
         </div>
         <NavBanner/>
+        <Show when=move || st.roads.get() && st.track.with(Option::is_none)>
+            <div class="heat-legend map-legend">
+                <span><i class="busy"></i>"Jalan ramai"</span>
+                <span><i class="fast"></i>"Rawan ngebut"</span>
+                <strong>"Utamakan keselamatan"</strong>
+            </div>
+        </Show>
         <Show when=move || st.track.with(Option::is_none) fallback=TrackCard>
             <section
                 class=move || {
@@ -393,7 +506,7 @@ pub fn MapTab(following: RwSignal<String>) -> impl IntoView {
                 on:pointercancel=up
             >
                 <div class="map-buttons">
-                    <button class="round float" aria-label="Jalan populer" aria-pressed=move || st.roads.get().to_string() class:on=st.roads on:click=move |_| st.roads.update(|r| *r = !*r)><Icon name="flame"/></button>
+                    <button class="round float" aria-label="Jalan ramai dan rawan ngebut" aria-pressed=move || st.roads.get().to_string() class:on=st.roads on:click=move |_| st.roads.update(|r| *r = !*r)><Icon name="flame"/></button>
                     <button class="round float" aria-label="Tampilkan semua" on:click=move |_| map::fit()><Icon name="maximize"/></button>
                     <button class="round float" class:on=move || following.get() == me() aria-label="Ke posisi saya" on:click=to_me><Icon name="locate-fixed"/></button>
                 </div>
@@ -461,9 +574,9 @@ fn Pill(tap: impl Fn() + Copy + 'static) -> impl IntoView {
                     )
                 }
                 None => (
-                    "users",
-                    "Belum ada grup".into(),
-                    "Geser ke atas untuk buat atau gabung".into(),
+                    "navigation",
+                    "Ride sendiri".into(),
+                    "Geser ke atas untuk mulai riding atau buat grup".into(),
                 ),
             }
         });
@@ -489,8 +602,8 @@ fn NoGroup() -> impl IntoView {
     let st = store();
     view! {
         <div class="empty">
-            <h3>"Belum ada grup"</h3>
-            <p>"Buat grup untuk teman ridingmu, atau gabung dengan kode yang mereka kirim."</p>
+            <h3>"Ride sendiri atau bareng grup"</h3>
+            <p>"Mulai riding untuk merekam ride sendiri: kecepatan, jarak, dan rutenya tersimpan, dan ride asli masuk Hall of Fame. Buat grup kalau mau saling lihat posisi dan ngobrol lewat intercom."</p>
             <div class="row-buttons">
                 <button class="btn" on:click=move |_| st.sheet.set(Some(Sheet::NewGroup))><Icon name="plus"/>"Buat grup"</button>
                 <button class="btn" on:click=move |_| st.sheet.set(Some(Sheet::JoinGroup))>"Masukkan kode"</button>
@@ -574,6 +687,44 @@ fn RidePanel() -> impl IntoView {
     }
     let sharing = Memo::new(move |_| st.phone.with(|p| p.sharing));
     let uploading = Memo::new(move |_| st.phone.with(|p| p.uploading > 0));
+    // Fastest moment of the ride on screen, from the phone's own readings.
+    let top = RwSignal::new(0.0f32);
+    Effect::new(move |_| match ride.get() {
+        Some(r) => top.update(|t| *t = t.max(r.kmh)),
+        None => top.set(0.0),
+    });
+    // Once a ride is over and uploaded, its summary takes the screen.
+    let since = StoredValue::new(None::<i64>);
+    let summary = StoredValue::new(None::<i64>);
+    Effect::new(move |_| match ride.get() {
+        Some(r) => since.set_value(Some(r.since)),
+        None => summary.set_value(since.try_update_value(Option::take).flatten()),
+    });
+    Effect::new(move |_| {
+        if uploading.get() || riding.get() {
+            return;
+        }
+        let Some(from) = summary.get_value() else {
+            return;
+        };
+        spawn_local(async move {
+            let Ok(rides) = api::get::<Vec<Ride>>("/rides").await else {
+                return;
+            };
+            // The phone and the server start the clock a moment apart.
+            let Some(r) = rides
+                .into_iter()
+                .find(|r| r.finished && r.started_at > from - 120_000)
+            else {
+                return;
+            };
+            summary.set_value(None);
+            if let Ok(t) = api::get::<RideTrack>(&format!("/rides/{}", r.id)).await {
+                st.track_return.set(None);
+                st.track.set(Some(t));
+            }
+        });
+    });
     let clock = RwSignal::new(fmt::now());
     let tick = set_interval_with_handle(
         move || clock.set(fmt::now()),
@@ -611,6 +762,7 @@ fn RidePanel() -> impl IntoView {
                 <dl>
                     <div><dt>"Jarak"</dt><dd>{move || ride.get().map(|r| fmt::km(r.km))}" km"</dd></div>
                     <div><dt>"Waktu"</dt><dd>{move || ride.get().map(|r| fmt::clock(clock.get() - r.since))}</dd></div>
+                    <div><dt>"Tercepat"</dt><dd>{move || fmt::num(top.get() as f64, 0)}" km/jam"</dd></div>
                 </dl>
             </div>
             <Show when=move || ride.get().is_some_and(|r| r.mock)>
@@ -694,7 +846,7 @@ fn MemberRow(id: Uuid, following: RwSignal<String>) -> impl IntoView {
     let last = Memo::new(move |_| m.get().and_then(|m| m.last));
     let face = Memo::new(move |_| {
         m.get()
-            .map(|m| (m.bike_photo, m.bike_brand, fmt::initials(&m.name)))
+            .map(|m| (m.avatar, m.bike_photo, m.bike_brand, m.name))
     });
     let talking = move || {
         st.phone.with(|p| {
@@ -734,11 +886,7 @@ fn MemberRow(id: Uuid, following: RwSignal<String>) -> impl IntoView {
                 on:click=move |_| if !map::follow(&id.to_string()) { st.toast("Rider ini sedang tidak membagikan lokasi") }
             >
                 <span class="avatar" class:talking=talking>
-                    {move || face.get().map(|(photo, brand, initials)| match (photo, brand) {
-                        (Some(p), _) => view! { <img class="photo" src=photo_url(p) alt="" loading="lazy"/> }.into_any(),
-                        (None, Some(b)) => view! { <BrandTile id=b/> }.into_any(),
-                        _ => view! { <b>{initials}</b> }.into_any(),
-                    })}
+                    {move || face.get().map(|(avatar, bike_photo, brand, name)| view! { <Face avatar bike_photo brand name/> })}
                 </span>
                 <span class="member-text">
                     <b>
@@ -808,7 +956,9 @@ fn TrackCard() -> impl IntoView {
     let st = store();
     let close = move |_| {
         st.track.set(None);
-        st.tab.set(Tab::Me);
+        if let Some(t) = st.track_return.get_untracked() {
+            st.tab.set(t);
+        }
     };
     view! {
         <section class="sheet track-card">
@@ -821,9 +971,12 @@ fn TrackCard() -> impl IntoView {
                     </header>
                     <dl class="stats">
                         <div><dt>"Waktu jalan"</dt><dd>{fmt::duration(r.moving_ms)}</dd></div>
-                        <div><dt>"Total waktu"</dt><dd>{fmt::duration(r.duration_ms)}</dd></div>
                         <div><dt>"Rata-rata"</dt><dd>{fmt::num(r.avg_speed_kmh as f64, 0)}" km/jam"</dd></div>
+                        <div><dt>"Tercepat"</dt><dd>{fmt::num(r.max_speed_kmh as f64, 0)}" km/jam"</dd></div>
                     </dl>
+                    <p class=format!("verdict {}", match r.verdict { moto_shared::trust::Verdict::Verified => "ok", moto_shared::trust::Verdict::Unranked => "unsure", _ => "bad" })>
+                        {r.verdict.label()}
+                    </p>
                     {t.line.is_empty().then(|| view! { <p class="hint">"Tidak ada titik GPS yang tercatat."</p> })}
                 }
             })}

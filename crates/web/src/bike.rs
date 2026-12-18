@@ -9,10 +9,9 @@ use crate::{
 use leptos::{html, prelude::*};
 use moto_shared::api::*;
 use uuid::Uuid;
-use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-pub const MAX_PHOTOS: usize = 8;
+pub const MAX_PHOTOS: usize = 12;
 
 /// Part, label and how many km it usually lasts (0 = no interval).
 const SERVICE: [(&str, &str, i32); 11] = [
@@ -59,8 +58,12 @@ fn rupiah(v: i32) -> String {
     format!("Rp{}", fmt::num(v as f64, 0))
 }
 
+pub fn mod_label(part: &str) -> String {
+    label(LogKind::Mod, part)
+}
+
 /// "2026-12-18" -> "18 Des"
-fn day(s: &str) -> String {
+pub fn day(s: &str) -> String {
     // Noon, so no time zone moves it to another day.
     let at = js_sys::Date::parse(&format!("{s}T12:00:00"));
     if at.is_finite() {
@@ -80,13 +83,7 @@ fn today() -> String {
     )
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MotoPhoto, catch)]
-    async fn shrink(file: &web_sys::File) -> Result<JsValue, JsValue>;
-}
-
-/// Button that opens the camera or gallery and uploads what comes back.
+/// Button that opens the camera or gallery and adds what comes back.
 #[component]
 pub fn PhotoButton(
     id: Uuid,
@@ -95,53 +92,13 @@ pub fn PhotoButton(
     #[prop(into)] text: String,
 ) -> impl IntoView {
     let st = store();
-    let input = NodeRef::<html::Input>::new();
-    let busy = RwSignal::new(None::<(usize, usize)>);
-    let picked = move |_| {
-        let Some(i) = input.get_untracked() else {
-            return;
-        };
-        let files: Vec<web_sys::File> = i
-            .files()
-            .map(|l| (0..l.length()).filter_map(|i| l.get(i)).collect())
-            .unwrap_or_default();
-        // So the same picture can be picked again.
-        i.set_value("");
-        if files.is_empty() {
-            return;
+    let done = move |v: serde_json::Value| {
+        if let Ok(b) = serde_json::from_value(v) {
+            bikes.set(Some(b));
         }
-        spawn_local(async move {
-            let total = files.len();
-            for (n, f) in files.iter().enumerate() {
-                busy.try_set(Some((n + 1, total)));
-                let Ok(jpeg) = shrink(f).await else {
-                    st.toast(format!("{} bukan foto yang bisa dibaca", f.name()));
-                    continue;
-                };
-                let r = api::upload(&format!("/bikes/{id}/photos"), jpeg.unchecked_into()).await;
-                match r {
-                    Ok(b) => bikes.set(Some(b)),
-                    Err(e) => {
-                        st.failed(e);
-                        break;
-                    }
-                }
-            }
-            busy.try_set(None);
-            st.load_groups().await;
-        });
+        spawn_local(st.load_groups());
     };
-    view! {
-        <label class=class class:busy=move || busy.get().is_some()>
-            <Icon name="image-plus"/>
-            <span>{move || match busy.get() {
-                Some((_, 1)) => "Mengunggah foto".to_string(),
-                Some((n, of)) => format!("Mengunggah {n} dari {of}"),
-                None => text.clone(),
-            }}</span>
-            <input type="file" accept="image/*" multiple disabled=move || busy.get().is_some() node_ref=input on:change=picked/>
-        </label>
-    }
+    view! { <PhotoPicker path=format!("/bikes/{id}/photos") class text multiple=true done/> }
 }
 
 #[component]
@@ -313,14 +270,20 @@ fn History(id: Uuid, kind: LogKind, list: Vec<LogEntry>, log: Log) -> impl IntoV
                 "Belum ada catatan. Catat servis terakhir supaya sisa umur tiap part terlihat."
             }
             LogKind::Mod => {
-                "Belum ada modifikasi. Simpan part yang terpasang, harga, dan tautan tokonya."
+                "Belum ada modifikasi. Simpan part yang terpasang dengan foto hasilnya, harga, dan tautan tokonya."
             }
         };
         return view! { <p class="hint">{text}</p> }.into_any();
     }
     let total: i64 = list.iter().filter_map(|e| e.spec.cost).map(i64::from).sum();
-    let row = |e: LogEntry| {
+    let row = move |e: LogEntry| {
         let s = e.spec;
+        let entry = e.id;
+        let got = move |v: serde_json::Value| {
+            if let Ok(l) = serde_json::from_value(v) {
+                log.set(Some(l));
+            }
+        };
         let sub: Vec<String> = [
             Some(day(&s.day)),
             s.km.map(|k| format!("{} km", fmt::num(k as f64, 0))),
@@ -336,6 +299,10 @@ fn History(id: Uuid, kind: LogKind, list: Vec<LogEntry>, log: Log) -> impl IntoV
         };
         view! {
             <li class="row">
+                {match s.photo {
+                    Some(p) => view! { <a class="log-photo" href=photo_url(p) target="_blank"><img src=photo_url(p) alt="Foto hasil" loading="lazy"/></a> }.into_any(),
+                    None => view! { <PhotoPicker path=format!("/bikes/{id}/log/{entry}/photo") class="log-photo add" text="Foto" done=got/> }.into_any(),
+                }}
                 <span class="row-text">
                     <b>{title}</b><small>{sub.join(", ")}</small>
                     {s.note.map(|n| view! { <small>{n}</small> })}
@@ -390,6 +357,18 @@ fn LogForm(
     });
     let when = RwSignal::new(today());
     let busy = RwSignal::new(false);
+    // Uploaded once the entry exists.
+    let picture = StoredValue::new_local(None::<web_sys::File>);
+    let picked = RwSignal::new(None::<String>);
+    let input = NodeRef::<html::Input>::new();
+    let choose = move |_| {
+        let f = input
+            .get_untracked()
+            .and_then(|i| i.files())
+            .and_then(|l| l.get(0));
+        picked.set(f.as_ref().map(|f| f.name()));
+        picture.set_value(f);
+    };
     let save = move || {
         let some = |s: RwSignal<String>| Some(s.get_untracked()).filter(|s| !s.trim().is_empty());
         let b = LogSpec {
@@ -407,10 +386,31 @@ fn LogForm(
             cost: parse_int(&cost.get_untracked()),
             km: parse_int(&odometer.get_untracked()),
             day: when.get_untracked(),
+            photo: None,
         };
         busy.set(true);
+        let known: Vec<Uuid> = log.with_untracked(|l| l.iter().flatten().map(|e| e.id).collect());
         spawn_local(async move {
             let r: api::Res<Vec<LogEntry>> = api::post(&format!("/bikes/{id}/log"), &b).await;
+            let r = match (r, picture.get_value()) {
+                (Ok(l), Some(f)) => match l.iter().find(|e| !known.contains(&e.id)) {
+                    Some(e) => {
+                        let path = format!("/bikes/{id}/log/{}/photo", e.id);
+                        match small_jpeg(&f).await {
+                            Some(jpeg) => api::upload(&path, jpeg).await.or_else(|e| {
+                                st.failed(e);
+                                Ok(l)
+                            }),
+                            None => {
+                                st.toast("Foto tidak bisa dibaca, catatan tetap disimpan");
+                                Ok(l)
+                            }
+                        }
+                    }
+                    None => Ok(l),
+                },
+                (r, _) => r,
+            };
             busy.try_set(false);
             match r {
                 Ok(l) => {
@@ -444,6 +444,11 @@ fn LogForm(
                 view! { <Field label="Tautan toko (opsional)" value=link inputmode="url" max=500/> }.into_any()
             }}
             <Field label="Catatan (opsional)" value=note max=300/>
+            <label class="photo-add wide" class:chosen=move || picked.get().is_some()>
+                <Icon name="image-plus"/>
+                <span>{move || picked.get().unwrap_or_else(|| if service { "Foto nota atau part (opsional)".into() } else { "Foto hasil modifikasi (opsional)".into() })}</span>
+                <input type="file" accept="image/*" node_ref=input on:change=choose/>
+            </label>
             <div class="row-buttons">
                 <button class="btn primary" disabled=busy>"Simpan"</button>
                 <button type="button" class="btn" on:click=move |_| adding.set(false)>"Batal"</button>

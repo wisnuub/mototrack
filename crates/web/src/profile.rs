@@ -37,6 +37,7 @@ pub fn MeTab() -> impl IntoView {
     view! {
         <section class="page">
             <header class="page-head">
+                <AvatarEdit/>
                 <div>
                     <h1>{move || st.me.with(|m| m.as_ref().map(|m| m.name.clone()))}</h1>
                     <small>{move || st.me.with(|m| m.as_ref().and_then(|m| m.username.clone()).map(|u| format!("@{u}")))}</small>
@@ -52,6 +53,45 @@ pub fn MeTab() -> impl IntoView {
             }}
             <Account/>
         </section>
+    }
+}
+
+/// Profile photo: shown on the map, in groups and on the boards.
+#[component]
+fn AvatarEdit() -> impl IntoView {
+    let st = store();
+    let face = Memo::new(move |_| {
+        st.me
+            .with(|m| m.as_ref().map(|m| (m.avatar, m.name.clone())))
+    });
+    let got = move |v: serde_json::Value| {
+        if let Ok(m) = serde_json::from_value::<Me>(v) {
+            st.me.set(Some(m));
+            spawn_local(st.load_groups());
+        }
+    };
+    let remove = move || {
+        spawn_local(async move {
+            match api::remove::<Me>("/me/avatar").await {
+                Ok(m) => {
+                    st.me.set(Some(m));
+                    st.load_groups().await;
+                }
+                Err(e) => st.failed(e),
+            }
+        })
+    };
+    let has = move || face.with(|f| f.as_ref().is_some_and(|f| f.0.is_some()));
+    view! {
+        <div class="me-face">
+            <span class="avatar big">
+                {move || face.get().map(|(avatar, name)| view! { <Face avatar name/> })}
+            </span>
+            <PhotoPicker path="/me/avatar".to_string() class="me-face-pick" text="Ganti foto" done=got/>
+            <Show when=has>
+                <ConfirmButton class="me-face-remove round" label="Hapus foto profil" action=remove/>
+            </Show>
+        </div>
     }
 }
 
@@ -109,6 +149,7 @@ fn RideRow(r: Ride, rides: Rides) -> impl IntoView {
         spawn_local(async move {
             match api::get::<RideTrack>(&format!("/rides/{id}")).await {
                 Ok(t) => {
+                    st.track_return.set(Some(Tab::Me));
                     st.track.set(Some(t));
                     st.tab.set(Tab::Map)
                 }

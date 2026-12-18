@@ -326,31 +326,49 @@ async fn remove(
 }
 
 #[derive(Deserialize)]
-struct Area {
-    s: f64,
-    w: f64,
-    n: f64,
-    e: f64,
+pub struct Area {
+    pub s: f64,
+    pub w: f64,
+    pub n: f64,
+    pub e: f64,
+}
+
+impl Area {
+    pub fn check(&self, max: f64) -> Result<()> {
+        if !valid_latlng(self.s, self.w)
+            || !valid_latlng(self.n, self.e)
+            || self.n - self.s > max
+            || self.e - self.w > max
+        {
+            return Err(bad("Perbesar peta dulu"));
+        }
+        Ok(())
+    }
 }
 
 /// A road only shows up once three different people rode it, so nobody's home
-/// or habits can be read from the map.
+/// or habits can be read from the map. Where anyone went 100 km/h or faster
+/// it shows up at once: those places are a warning to everyone.
 async fn heat(
     State(app): State<App>,
     User(_): User,
     Query(a): Query<Area>,
 ) -> Result<Json<Vec<HeatCell>>> {
-    if !valid_latlng(a.s, a.w) || !valid_latlng(a.n, a.e) || a.n - a.s > 3.0 || a.e - a.w > 3.0 {
-        return Err(bad("Perbesar peta dulu"));
-    }
-    let rows: Vec<(f64, f64, i64)> = sqlx::query_as(
-        "select round(p.lat / 0.001) * 0.001, round(p.lng / 0.001) * 0.001, count(distinct r.user_id)
+    a.check(3.0)?;
+    let rows: Vec<(f64, f64, i64, i64)> = sqlx::query_as(concat!(
+        "select round(p.lat / 0.001) * 0.001, round(p.lng / 0.001) * 0.001, count(distinct r.user_id),
+                count(distinct r.user_id) filter (where ",
+        crate::speed::FAST!(),
+        ")
          from ride_points p join rides r on r.id = p.ride_id
          where p.moving and p.lat between $1 and $2 and p.lng between $3 and $4
            and r.verdict in ('verified', 'unranked')
-         group by 1, 2 having count(distinct r.user_id) >= 3
-         order by 3 desc limit 5000",
-    )
+         group by 1, 2
+         having count(distinct r.user_id) >= 3 or bool_or(",
+        crate::speed::FAST!(),
+        ")
+         order by 3 desc limit 5000"
+    ))
     .bind(a.s)
     .bind(a.n)
     .bind(a.w)
@@ -359,7 +377,12 @@ async fn heat(
     .await?;
     Ok(Json(
         rows.into_iter()
-            .map(|(lat, lng, riders)| HeatCell { lat, lng, riders })
+            .map(|(lat, lng, riders, speeders)| HeatCell {
+                lat,
+                lng,
+                riders,
+                speeders,
+            })
             .collect(),
     ))
 }

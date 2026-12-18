@@ -82,9 +82,10 @@ async fn new_session(app: &App, user: Uuid) -> Result<Session> {
 }
 
 pub async fn load_me(app: &App, user: Uuid) -> Result<Me> {
-    let (id, name, username, email, hof_hidden) =
-        sqlx::query_as::<_, (Uuid, String, Option<String>, String, bool)>(
-            "select id, name, username, email, hof_hidden from users where id = $1",
+    let (id, name, username, email, hof_hidden, avatar) =
+        sqlx::query_as::<_, (Uuid, String, Option<String>, String, bool, Option<Uuid>)>(
+            "select u.id, u.name, u.username, u.email, u.hof_hidden, a.id
+             from users u left join avatars a on a.user_id = u.id where u.id = $1",
         )
         .bind(user)
         .fetch_one(&app.db)
@@ -95,6 +96,7 @@ pub async fn load_me(app: &App, user: Uuid) -> Result<Me> {
         username,
         email,
         hof_hidden,
+        avatar,
     })
 }
 

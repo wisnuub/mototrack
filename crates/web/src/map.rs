@@ -9,6 +9,8 @@ extern "C" {
         pick: &Closure<dyn Fn(f64, f64)>,
         follow: &Closure<dyn Fn(String)>,
         moved: &Closure<dyn Fn()>,
+        opened: &Closure<dyn Fn(String)>,
+        spotted: &Closure<dyn Fn(f64, f64)>,
     );
     #[wasm_bindgen(js_namespace = MotoMap)]
     pub fn theme(dark: bool);
@@ -28,6 +30,10 @@ extern "C" {
     pub fn stops(json: &str);
     #[wasm_bindgen(js_namespace = MotoMap)]
     pub fn heat(json: &str);
+    #[wasm_bindgen(js_namespace = MotoMap)]
+    pub fn events(json: &str);
+    #[wasm_bindgen(js_namespace = MotoMap)]
+    pub fn spots(json: &str);
     #[wasm_bindgen(js_namespace = MotoMap)]
     pub fn drive(on: bool);
     #[wasm_bindgen(js_namespace = MotoMap)]

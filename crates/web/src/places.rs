@@ -128,6 +128,29 @@ pub async fn nearby(kind: usize) -> Option<Vec<Hit>> {
     Some(hits)
 }
 
+/// The road a spot lies on. Toll roads are left out: motorbikes may not use them.
+pub async fn road_of(lat: f64, lng: f64) -> Option<Hit> {
+    let mut query = vec![
+        ("lat", format!("{lat:.5}")),
+        ("lon", format!("{lng:.5}")),
+        ("limit", "1".into()),
+    ];
+    for v in [
+        "trunk",
+        "primary",
+        "secondary",
+        "tertiary",
+        "unclassified",
+        "residential",
+        "trunk_link",
+        "primary_link",
+        "secondary_link",
+    ] {
+        query.push(("osm_tag", format!("highway:{v}")));
+    }
+    ask("reverse", query, "").await?.into_iter().next()
+}
+
 /// Names a spot on the map.
 pub async fn name_of(lat: f64, lng: f64) -> Option<Hit> {
     let query = vec![

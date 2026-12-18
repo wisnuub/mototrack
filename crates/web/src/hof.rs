@@ -1,15 +1,20 @@
 //! Hall of Fame, drawn as an Indonesian direction sign: names on the left,
 //! distances on the right.
 
-use crate::{api, fmt, store::store, ui::*};
+use crate::{
+    api, fmt,
+    store::{Sheet, store},
+    ui::*,
+};
 use leptos::prelude::*;
 use moto_shared::api::*;
 use wasm_bindgen_futures::spawn_local;
 
-const BOARDS: [(&str, &str); 4] = [
+const BOARDS: [(&str, &str); 5] = [
     ("distance", "Total jarak"),
     ("longest", "Ride terjauh"),
     ("days", "Paling rajin"),
+    ("helpers", "Paling membantu"),
     ("groups", "Grup"),
 ];
 const PERIODS: [(&str, &str); 3] = [
@@ -18,8 +23,9 @@ const PERIODS: [(&str, &str); 3] = [
     ("all", "Sepanjang masa"),
 ];
 
+/// The boards, inside the community page.
 #[component]
-pub fn HofTab() -> impl IntoView {
+pub fn HofBoards() -> impl IntoView {
     let st = store();
     let board = RwSignal::new(0usize);
     let period = RwSignal::new(0usize);
@@ -40,9 +46,8 @@ pub fn HofTab() -> impl IntoView {
         });
     });
     view! {
-        <section class="page hof">
-            <header class="page-head"><h1>"Hall of Fame"</h1></header>
-            <div class="segments">
+        <div class="hof">
+            <div class="segments small">
                 {BOARDS.iter().enumerate().map(|(i, b)| view! {
                     <button aria-pressed=move || (board.get() == i).to_string() on:click=move |_| board.set(i)>{b.1}</button>
                 }).collect_view()}
@@ -67,7 +72,7 @@ pub fn HofTab() -> impl IntoView {
             <Show when=move || st.me.with(|m| m.as_ref().is_some_and(|m| m.hof_hidden))>
                 <p class="hint">"Kamu sedang disembunyikan dari papan ini. Ubah di tab Saya."</p>
             </Show>
-        </section>
+        </div>
     }
 }
 
@@ -82,25 +87,38 @@ fn Board(rows: Vec<HofRow>, board: &'static str) -> impl IntoView {
         }
         .into_any();
     }
-    let days = board == "days";
+    let st = store();
+    let days = board == "days" || board == "helpers";
+    let unit = match board {
+        "days" => "hari",
+        "helpers" => "terima kasih",
+        _ => "km",
+    };
+    let people = board != "groups";
     let row = move |r: HofRow| {
+        let id = r.id;
         let value = if days {
             fmt::num(r.value, 0)
         } else {
             fmt::km(r.value)
         };
         view! {
-            <li class:me=r.me class:top=r.rank <= 3>
+            <li class:me=r.me class:top=r.rank <= 3 class:tap=people on:click=move |_| if people { st.sheet.set(Some(Sheet::Rider(id))) }>
                 <i>{r.rank}</i>
-                {r.bike_brand.map(|b| view! { <BrandTile id=b paper=true/> })}
+                {match (r.avatar, r.bike_brand) {
+                    (Some(a), _) => view! { <span class="brand-tile face"><img src=avatar_url(a) alt="" loading="lazy"/></span> }.into_any(),
+                    (None, Some(b)) => view! { <BrandTile id=b paper=true/> }.into_any(),
+                    _ => ().into_any(),
+                }}
                 <span><b>{r.name}</b>{r.detail.map(|d| view! { <small>{d}</small> })}</span>
-                <strong>{value}<small>{if days { "hari" } else { "km" }}</small></strong>
+                <strong>{value}<small>{unit}</small></strong>
             </li>
         }
     };
     view! {
         <ol class="sign">{rows.into_iter().map(row).collect_view()}</ol>
         {(board == "groups").then(|| view! { <p class="hint">"Jarak grup dihitung dari ride anggota sejak mereka bergabung."</p> })}
+        {(board == "helpers").then(|| view! { <p class="hint">"Terima kasih dari rider lain untuk info jalan yang dibagikan: razia, banjir, jalan rusak."</p> })}
     }
     .into_any()
 }

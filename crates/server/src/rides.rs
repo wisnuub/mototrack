@@ -304,14 +304,18 @@ async fn settle(app: &App, me: Uuid, id: Uuid, expected: Option<i32>) -> Result<
         .filter(|(_, s)| valid_latlng(s.lat, s.lng))
         .collect();
     sqlx::query(
-        "insert into ride_points (ride_id, i, lat, lng, moving)
-         select $1, * from unnest($2::int[], $3::float8[], $4::float8[], $5::bool[])",
+        "insert into ride_points (ride_id, i, lat, lng, moving, kmh, at)
+         select $1, i, lat, lng, moving, kmh, to_timestamp(t / 1000.0)
+         from unnest($2::int[], $3::float8[], $4::float8[], $5::bool[], $6::real[], $7::int8[])
+           as x(i, lat, lng, moving, kmh, t)",
     )
     .bind(id)
     .bind(valid.iter().map(|(i, _)| *i as i32).collect::<Vec<_>>())
     .bind(valid.iter().map(|(_, s)| s.lat).collect::<Vec<_>>())
     .bind(valid.iter().map(|(_, s)| s.lng).collect::<Vec<_>>())
     .bind(valid.iter().map(|(_, s)| s.spd > 1.5).collect::<Vec<_>>())
+    .bind(valid.iter().map(|(_, s)| s.spd * 3.6).collect::<Vec<_>>())
+    .bind(valid.iter().map(|(_, s)| s.t).collect::<Vec<_>>())
     .execute(&mut *tx)
     .await?;
     // Receiver noise makes exact repeats practically impossible in real life.
@@ -384,6 +388,7 @@ struct RideRow {
     duration_ms: i64,
     moving_ms: i64,
     avg_speed_kmh: f32,
+    max_speed_kmh: f32,
     bike: Option<String>,
     brand: Option<String>,
     verdict: String,
@@ -400,6 +405,7 @@ impl From<RideRow> for Ride {
             duration_ms: r.duration_ms,
             moving_ms: r.moving_ms,
             avg_speed_kmh: r.avg_speed_kmh,
+            max_speed_kmh: r.max_speed_kmh,
             bike: r.bike,
             bike_brand: r.brand,
             verdict: Verdict::parse(&r.verdict),
@@ -411,7 +417,7 @@ impl From<RideRow> for Ride {
 async fn rides(app: &App, me: Uuid, only: Option<Uuid>) -> Result<Vec<Ride>> {
     let rows: Vec<RideRow> = sqlx::query_as(
         "select r.id, r.started_at, r.finished_at is not null as finished, r.distance_m, r.duration_ms,
-                r.moving_ms, r.avg_speed_kmh, b.model as bike, b.brand, r.verdict, r.reasons
+                r.moving_ms, r.avg_speed_kmh, r.max_speed_kmh, b.model as bike, b.brand, r.verdict, r.reasons
          from rides r left join bikes b on b.id = r.bike_id
          where r.user_id = $1 and ($2::uuid is null or r.id = $2)
          order by r.started_at desc limit 200",

@@ -33,6 +33,9 @@ pub struct Me {
     pub email: String,
     /// Hide from the public Hall of Fame.
     pub hof_hidden: bool,
+    /// Profile photo, see `avatar_url` in the web app.
+    #[serde(default)]
+    pub avatar: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +82,8 @@ pub struct Member {
     /// Cover photo of that bike.
     #[serde(default)]
     pub bike_photo: Option<Uuid>,
+    #[serde(default)]
+    pub avatar: Option<Uuid>,
     /// Last shared position, absent when the rider is hidden.
     pub last: Option<RiderPos>,
     pub sos: bool,
@@ -203,6 +208,9 @@ pub struct LogSpec {
     pub km: Option<i32>,
     /// `YYYY-MM-DD`
     pub day: String,
+    /// One of the bike's photos, showing the result.
+    #[serde(default)]
+    pub photo: Option<Uuid>,
 }
 
 /// Roads several riders use.
@@ -211,6 +219,138 @@ pub struct HeatCell {
     pub lat: f64,
     pub lng: f64,
     pub riders: i64,
+    /// Riders who went 100 km/h or faster here.
+    #[serde(default)]
+    pub speeders: i64,
+}
+
+/// A place where riders speed, about 500 m across.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeedSpot {
+    pub lat: f64,
+    pub lng: f64,
+    /// Riders who went 100 km/h or faster here.
+    pub speeders: i64,
+    /// Rides that did.
+    pub passes: i64,
+    pub top_kmh: f32,
+    /// Rides per hour of the day, WIB, 0 to 23.
+    pub hours: Vec<i64>,
+}
+
+/// One rider's fastest pass through a spot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Speeder {
+    pub id: Uuid,
+    pub name: String,
+    pub avatar: Option<Uuid>,
+    pub bike_brand: Option<String>,
+    pub bike: Option<String>,
+    pub kmh: f32,
+    /// Unix ms, when known.
+    pub at: Option<i64>,
+    pub passes: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpotDetail {
+    pub spot: SpeedSpot,
+    pub riders: Vec<Speeder>,
+    /// Riders hidden from the Hall of Fame, counted but not named.
+    pub hidden: i64,
+}
+
+// ---- Community ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    /// Touring, sunmori: riding somewhere together.
+    Ride,
+    /// Kopdar: meeting at one place.
+    Meet,
+    /// Road news: police check, flood, accident. Short lived.
+    Info,
+}
+
+impl EventKind {
+    /// Longest an event of this kind may last, hours.
+    pub fn max_hours(self) -> i64 {
+        match self {
+            EventKind::Info => 12,
+            _ => 72,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventSpec {
+    pub kind: EventKind,
+    pub title: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub place: Place,
+    /// Unix ms.
+    pub starts_at: i64,
+    pub ends_at: i64,
+    /// Only this group sees it. None: everyone nearby.
+    #[serde(default)]
+    pub group: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub spec: EventSpec,
+    pub group_name: Option<String>,
+    pub by: Uuid,
+    pub by_name: String,
+    pub by_avatar: Option<Uuid>,
+    /// Going to a ride or meetup; for road news, thanks.
+    pub going: i64,
+    pub me_going: bool,
+    /// I may delete it: mine, or in a group I own.
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Going {
+    pub going: bool,
+}
+
+/// What anyone may see of a rider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rider {
+    pub id: Uuid,
+    pub name: String,
+    pub username: Option<String>,
+    pub avatar: Option<Uuid>,
+    /// Verified km, absent when hidden from the Hall of Fame.
+    pub verified_km: Option<f64>,
+    /// Thanks for the road news this rider shared.
+    #[serde(default)]
+    pub thanks: i64,
+    pub bikes: Vec<RiderBike>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RiderBike {
+    pub brand: String,
+    pub model: String,
+    pub year: Option<i32>,
+    pub nickname: Option<String>,
+    pub photos: Vec<Uuid>,
+    /// Modifications, newest first, without what they cost.
+    pub mods: Vec<RiderMod>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RiderMod {
+    pub part: String,
+    pub title: Option<String>,
+    pub photo: Option<Uuid>,
+    pub day: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -301,6 +441,8 @@ pub struct Ride {
     pub duration_ms: i64,
     pub moving_ms: i64,
     pub avg_speed_kmh: f32,
+    #[serde(default)]
+    pub max_speed_kmh: f32,
     pub bike: Option<String>,
     pub bike_brand: Option<String>,
     pub verdict: Verdict,
@@ -323,6 +465,8 @@ pub enum HofBoard {
     Longest,
     Days,
     Groups,
+    /// Thanks collected for road news.
+    Helpers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,6 +484,8 @@ pub struct HofRow {
     pub name: String,
     pub detail: Option<String>,
     pub bike_brand: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<Uuid>,
     pub value: f64,
     pub me: bool,
 }

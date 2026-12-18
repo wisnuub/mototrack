@@ -1,12 +1,15 @@
 pub mod attest;
 pub mod auth;
 pub mod error;
+pub mod events;
 pub mod garage;
 pub mod groups;
 pub mod hof;
 pub mod hub;
 pub mod maps;
+pub mod people;
 pub mod rides;
+pub mod speed;
 pub mod ws;
 
 use axum::{
@@ -96,6 +99,9 @@ pub fn router(app: App, web: &Path) -> Router {
         .merge(maps::router())
         .merge(rides::router())
         .merge(hof::router())
+        .merge(people::router())
+        .merge(speed::router())
+        .merge(events::router())
         .route("/health", get(|| async { "ok" }))
         .fallback(|| async { error::not_found() });
     let files = tower::ServiceBuilder::new()

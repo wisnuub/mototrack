@@ -53,6 +53,22 @@ pub fn Sheets() -> impl IntoView {
             Sheet::Intercom => {
                 view! { <Modal title="Intercom" on_close=close><Intercom/></Modal> }.into_any()
             }
+            Sheet::Event(id) => view! {
+                <Modal title="Acara" on_close=close><crate::community::EventSheet id/></Modal>
+            }
+            .into_any(),
+            Sheet::NewEvent(at) => view! {
+                <Modal title="Acara baru" on_close=close><crate::community::NewEventForm at/></Modal>
+            }
+            .into_any(),
+            Sheet::Spot(lat, lng) => view! {
+                <Modal title="Rawan ngebut" on_close=close><crate::community::SpotSheet lat lng/></Modal>
+            }
+            .into_any(),
+            Sheet::Rider(id) => view! {
+                <Modal title="Profil rider" on_close=close><crate::community::RiderSheet id/></Modal>
+            }
+            .into_any(),
         })
     }
 }

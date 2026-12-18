@@ -3,6 +3,7 @@ mod auth;
 mod bike;
 mod catalog;
 mod chat;
+mod community;
 mod fmt;
 mod garage;
 mod groups;
@@ -59,8 +60,8 @@ fn App() -> impl IntoView {
 const TABS: [(Tab, &str, &str); 5] = [
     (Tab::Map, "map", "Peta"),
     (Tab::Chat, "message-circle", "Obrolan"),
+    (Tab::Community, "users", "Komunitas"),
     (Tab::Garage, "motorbike", "Garasi"),
-    (Tab::Hof, "trophy", "Hall of Fame"),
     (Tab::Me, "user", "Saya"),
 ];
 
@@ -94,7 +95,7 @@ fn Shell() -> impl IntoView {
                 Tab::Map => view! { <home::MapTab following/> }.into_any(),
                 Tab::Chat => view! { <chat::ChatTab/> }.into_any(),
                 Tab::Garage => view! { <garage::GarageTab/> }.into_any(),
-                Tab::Hof => view! { <hof::HofTab/> }.into_any(),
+                Tab::Community => view! { <community::CommunityTab/> }.into_any(),
                 Tab::Me => view! { <profile::MeTab/> }.into_any(),
             }}
             <nav>

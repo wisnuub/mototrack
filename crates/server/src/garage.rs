@@ -24,6 +24,7 @@ pub fn router() -> Router<App> {
         .route("/bikes/{id}/photos/{photo}/cover", post(set_cover))
         .route("/bikes/{id}/log", get(log).post(add_log))
         .route("/bikes/{id}/log/{entry}", delete(remove_log))
+        .route("/bikes/{id}/log/{entry}/photo", post(log_photo))
         .route("/photos/{photo}", get(photo))
 }
 
@@ -216,10 +217,37 @@ async fn require_mine(app: &App, me: Uuid, bike: Uuid) -> Result<()> {
 
 // ---- Photos ----
 
-const MAX_PHOTOS: i64 = 8;
+const MAX_PHOTOS: i64 = 12;
 const MAX_JPEG: usize = 1_500_000;
 
 /// The app sends a scaled down JPEG without the camera's metadata.
+pub fn check_jpeg(jpeg: &[u8]) -> Result<()> {
+    if !jpeg.starts_with(&[0xff, 0xd8, 0xff]) || jpeg.len() > MAX_JPEG {
+        return Err(bad("Foto tidak bisa dibaca atau terlalu besar"));
+    }
+    Ok(())
+}
+
+/// Stores a photo of the bike and returns its id.
+async fn store_photo(app: &App, bike: Uuid, jpeg: &[u8]) -> Result<Uuid> {
+    check_jpeg(jpeg)?;
+    let n: i64 = sqlx::query_scalar("select count(*) from bike_photos where bike_id = $1")
+        .bind(bike)
+        .fetch_one(&app.db)
+        .await?;
+    if n >= MAX_PHOTOS {
+        return Err(bad("Maksimal 12 foto per motor. Hapus yang lama dulu."));
+    }
+    let id =
+        sqlx::query_scalar("insert into bike_photos (bike_id, jpeg) values ($1, $2) returning id")
+            .bind(bike)
+            .bind(jpeg)
+            .fetch_one(&app.db)
+            .await?;
+    ensure_cover(app, bike).await?;
+    Ok(id)
+}
+
 async fn add_photo(
     State(app): State<App>,
     User(me): User,
@@ -227,22 +255,7 @@ async fn add_photo(
     jpeg: Bytes,
 ) -> Result<Json<Vec<Bike>>> {
     require_mine(&app, me, id).await?;
-    if !jpeg.starts_with(&[0xff, 0xd8, 0xff]) || jpeg.len() > MAX_JPEG {
-        return Err(bad("Foto tidak bisa dibaca atau terlalu besar"));
-    }
-    let n: i64 = sqlx::query_scalar("select count(*) from bike_photos where bike_id = $1")
-        .bind(id)
-        .fetch_one(&app.db)
-        .await?;
-    if n >= MAX_PHOTOS {
-        return Err(bad("Maksimal 8 foto per motor"));
-    }
-    sqlx::query("insert into bike_photos (bike_id, jpeg) values ($1, $2)")
-        .bind(id)
-        .bind(&jpeg[..])
-        .execute(&app.db)
-        .await?;
-    ensure_cover(&app, id).await?;
+    store_photo(&app, id, &jpeg).await?;
     load(&app, me).await
 }
 
@@ -330,11 +343,12 @@ struct LogRow {
     cost: Option<i32>,
     km: Option<i32>,
     day: NaiveDate,
+    photo: Option<Uuid>,
 }
 
 async fn load_log(app: &App, bike: Uuid) -> Result<Json<Vec<LogEntry>>> {
     let rows: Vec<LogRow> = sqlx::query_as(
-        "select id, kind, part, title, note, link, cost, km, day from bike_log
+        "select id, kind, part, title, note, link, cost, km, day, photo from bike_log
          where bike_id = $1 order by day desc, created_at desc",
     )
     .bind(bike)
@@ -357,6 +371,7 @@ async fn load_log(app: &App, bike: Uuid) -> Result<Json<Vec<LogEntry>>> {
                     cost: r.cost,
                     km: r.km,
                     day: r.day.to_string(),
+                    photo: r.photo,
                 },
             })
             .collect(),
@@ -431,6 +446,32 @@ async fn add_log(
         .execute(&app.db)
         .await?;
     }
+    load_log(&app, id).await
+}
+
+/// A picture of the result, which also joins the bike's photos.
+async fn log_photo(
+    State(app): State<App>,
+    User(me): User,
+    Path((id, entry)): Path<(Uuid, Uuid)>,
+    jpeg: Bytes,
+) -> Result<Json<Vec<LogEntry>>> {
+    require_mine(&app, me, id).await?;
+    let exists: bool =
+        sqlx::query_scalar("select exists(select 1 from bike_log where id = $1 and bike_id = $2)")
+            .bind(entry)
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+    if !exists {
+        return Err(not_found());
+    }
+    let photo = store_photo(&app, id, &jpeg).await?;
+    sqlx::query("update bike_log set photo = $2 where id = $1")
+        .bind(entry)
+        .bind(photo)
+        .execute(&app.db)
+        .await?;
     load_log(&app, id).await
 }
 

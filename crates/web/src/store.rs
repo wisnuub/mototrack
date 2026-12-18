@@ -21,7 +21,8 @@ pub enum Tab {
     Map,
     Chat,
     Garage,
-    Hof,
+    /// Events and the Hall of Fame.
+    Community,
     Me,
 }
 
@@ -39,6 +40,13 @@ pub enum Sheet {
     Pick(Slot),
     Weather,
     Intercom,
+    Event(Uuid),
+    /// A new event, maybe at a spot held on the map.
+    NewEvent(Option<Place>),
+    /// What others may see of a rider.
+    Rider(Uuid),
+    /// A place where riders speed.
+    Spot(f64, f64),
 }
 
 /// All fields are signals, so the store itself is freely copyable.
@@ -56,6 +64,8 @@ pub struct Store {
     pub phone: RwSignal<native::Phone>,
     pub online: RwSignal<bool>,
     pub track: RwSignal<Option<RideTrack>>,
+    /// Where closing the ride on the map goes back to.
+    pub track_return: RwSignal<Option<Tab>>,
     /// Height of the map panel: 0 pill, 1 half, 2 full.
     pub stop: RwSignal<u8>,
     /// The panel is a pill right now, also halfway through a drag.
@@ -70,6 +80,10 @@ pub struct Store {
     pub weather: RwSignal<Option<Local>>,
     /// Popular roads on the map.
     pub roads: RwSignal<bool>,
+    /// Events in the map's view.
+    pub events: RwSignal<Vec<Event>>,
+    /// Bumped when events changed, so lists and the map fetch again.
+    pub event_rev: RwSignal<u32>,
     pub toasts: RwSignal<Vec<(u32, String)>>,
     /// Advances every few seconds so "2 mnt lalu" stays right.
     pub now: RwSignal<i64>,
@@ -96,6 +110,7 @@ impl Store {
             phone: RwSignal::default(),
             online: RwSignal::new(true),
             track: RwSignal::new(None),
+            track_return: RwSignal::new(None),
             stop: RwSignal::new(1),
             peek: RwSignal::new(false),
             draft: RwSignal::new(None),
@@ -104,6 +119,8 @@ impl Store {
             spot: RwSignal::new(None),
             weather: RwSignal::new(None),
             roads: RwSignal::new(false),
+            events: RwSignal::new(vec![]),
+            event_rev: RwSignal::new(0),
             toasts: RwSignal::new(vec![]),
             now: RwSignal::new(fmt::now()),
             theme: RwSignal::new(LocalStorage::get("moto.theme").ok()),

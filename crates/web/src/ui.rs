@@ -1,8 +1,11 @@
 //! Shared building blocks.
 
-use crate::{catalog, fmt, store::store};
+use crate::{api, catalog, fmt, store::store};
 use leptos::{ev, html, prelude::*};
 use std::time::Duration;
+use uuid::Uuid;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::spawn_local;
 
 #[component]
 pub fn Icon(name: &'static str) -> impl IntoView {
@@ -63,8 +66,102 @@ pub fn ConfirmButton(
     }
 }
 
-pub fn photo_url(id: uuid::Uuid) -> String {
+pub fn photo_url(id: Uuid) -> String {
     format!("/api/photos/{id}")
+}
+
+pub fn avatar_url(id: Uuid) -> String {
+    format!("/api/avatars/{id}")
+}
+
+/// Who someone is at a glance: their photo, else their bike, else initials.
+#[component]
+pub fn Face(
+    avatar: Option<Uuid>,
+    #[prop(default = None)] bike_photo: Option<Uuid>,
+    #[prop(default = None)] brand: Option<String>,
+    #[prop(into)] name: String,
+) -> impl IntoView {
+    match (avatar, bike_photo, brand) {
+        (Some(a), _, _) => {
+            view! { <img class="photo" src=avatar_url(a) alt="" loading="lazy"/> }.into_any()
+        }
+        (None, Some(p), _) => {
+            view! { <img class="photo" src=photo_url(p) alt="" loading="lazy"/> }.into_any()
+        }
+        (None, None, Some(b)) => view! { <BrandTile id=b/> }.into_any(),
+        _ => view! { <b>{fmt::initials(&name)}</b> }.into_any(),
+    }
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = MotoPhoto, catch)]
+    async fn shrink(file: &web_sys::File) -> Result<JsValue, JsValue>;
+}
+
+/// Scales a picked picture down and strips what the camera wrote into it.
+pub async fn small_jpeg(f: &web_sys::File) -> Option<js_sys::Uint8Array> {
+    shrink(f).await.ok().map(JsCast::unchecked_into)
+}
+
+/// Opens the camera or gallery and uploads each picture to `path`, handing
+/// every answer to `done`.
+#[component]
+pub fn PhotoPicker(
+    #[prop(into)] path: Signal<String>,
+    class: &'static str,
+    #[prop(into)] text: String,
+    #[prop(optional)] multiple: bool,
+    done: impl Fn(serde_json::Value) + Copy + 'static,
+) -> impl IntoView {
+    let st = store();
+    let input = NodeRef::<html::Input>::new();
+    let busy = RwSignal::new(None::<(usize, usize)>);
+    let picked = move |_| {
+        let Some(i) = input.get_untracked() else {
+            return;
+        };
+        let files: Vec<web_sys::File> = i
+            .files()
+            .map(|l| (0..l.length()).filter_map(|i| l.get(i)).collect())
+            .unwrap_or_default();
+        // So the same picture can be picked again.
+        i.set_value("");
+        if files.is_empty() {
+            return;
+        }
+        let path = path.get_untracked();
+        spawn_local(async move {
+            let total = files.len();
+            for (n, f) in files.iter().enumerate() {
+                busy.try_set(Some((n + 1, total)));
+                let Some(jpeg) = small_jpeg(f).await else {
+                    st.toast(format!("{} bukan foto yang bisa dibaca", f.name()));
+                    continue;
+                };
+                match api::upload::<serde_json::Value>(&path, jpeg).await {
+                    Ok(v) => done(v),
+                    Err(e) => {
+                        st.failed(e);
+                        break;
+                    }
+                }
+            }
+            busy.try_set(None);
+        });
+    };
+    view! {
+        <label class=class class:busy=move || busy.get().is_some()>
+            <Icon name="image-plus"/>
+            <span>{move || match busy.get() {
+                Some((_, 1)) => "Mengunggah foto".to_string(),
+                Some((n, of)) => format!("Mengunggah {n} dari {of}"),
+                None => text.clone(),
+            }}</span>
+            <input type="file" accept="image/*" multiple=multiple disabled=move || busy.get().is_some() node_ref=input on:change=picked/>
+        </label>
+    }
 }
 
 /// Indonesian number plate.

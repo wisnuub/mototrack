@@ -1,14 +1,12 @@
 // Thin wrapper around MapLibre. The Rust UI owns all state and calls in here.
 (() => {
-  const STYLES = {
-    light: 'https://tiles.openfreemap.org/styles/liberty',
-    dark: 'https://tiles.openfreemap.org/styles/dark',
-  };
+  const LIGHT = 'https://tiles.openfreemap.org/styles/liberty';
   const INDONESIA = { center: [109.6, -7.6], zoom: 5.2 };
   let map, theme, follow = null, firstFix = true;
   let destMarker, trackData = null, routeData = null, heatData = null, stopMarkers = [], driving = false, lock = null, aim = null;
-  let onPick = () => {}, onFollow = () => {}, onMove = () => {};
-  const riders = new Map();
+  let onPick = () => {}, onFollow = () => {}, onMove = () => {}, onEvent = () => {}, onSpot = () => {};
+  const riders = new Map(), events = new Map();
+  let spotMarkers = [];
 
   const el = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -17,18 +15,71 @@
     return n;
   };
 
-  // The stock dark style hides its roads; at night they matter most.
-  const NIGHT = {
-    highway_path: '#2b3237', highway_minor: '#3a444b', highway_major_subtle: '#4b5860',
-    highway_major_casing: '#20282d', highway_major_inner: '#5d6c75', highway_motorway_subtle: '#6b5a3c',
-    highway_motorway_casing: '#20282d', highway_motorway_inner: '#8a7247', water: '#16303d', waterway: '#1d3d4d',
-  };
-  function brightenNight() {
-    if (theme !== 'dark') return;
-    for (const l of map.getStyle()?.layers || []) {
-      if (NIGHT[l.id]) map.setPaintProperty(l.id, l.type === 'fill' ? 'fill-color' : 'line-color', NIGHT[l.id]);
-      else if (/^(highway_name|place)_/.test(l.id)) map.setPaintProperty(l.id, 'text-color', '#a9b6bd');
+  // Night: the detailed day style repainted. The stock dark style hides most
+  // roads, and at night they matter most.
+  const NIGHT = [
+    [/^background$/, 'background-color', '#181d22'],
+    [/^park$|landcover_wood|landcover_grass/, 'fill-color', '#1c2922'],
+    [/^park_outline$/, 'line-color', '#1f2d25'],
+    [/landuse_residential/, 'fill-color', '#1d2328'],
+    [/landcover_ice/, 'fill-color', '#262d33'],
+    [/landcover_sand/, 'fill-color', '#27261f'],
+    [/landcover_wetland/, 'fill-color', '#1a2626'],
+    [/^landuse_/, 'fill-color', '#1f2627'],
+    [/^water$/, 'fill-color', '#0c1f2b'],
+    [/^waterway_/, 'line-color', '#173244'],
+    [/^aeroway_fill$/, 'fill-color', '#22272c'],
+    [/^aeroway_/, 'line-color', '#343a40'],
+    [/casing/, 'line-color', '#101417'],
+    [/rail/, 'line-color', '#40464c'],
+    [/path_pedestrian/, 'line-color', '#2c3338'],
+    [/motorway/, 'line-color', '#a27a43'],
+    [/trunk_primary/, 'line-color', '#76818b'],
+    [/secondary_tertiary|_link$/, 'line-color', '#5c666f'],
+    [/minor|service_track|street/, 'line-color', '#3a434a'],
+    [/^building$/, 'fill-color', '#252c32'],
+    [/^building-3d$/, 'fill-extrusion-color', '#252c32'],
+    [/^boundary/, 'line-color', '#59616a'],
+  ];
+  const LABELS = [
+    [/^label_/, '#e3e8eb'],
+    [/water/, '#6d98b5'],
+    [/^highway-name/, '#b3bdc4'],
+    [/./, '#99a4ac'],
+  ];
+  function night(style) {
+    for (const l of style.layers) {
+      const p = (l.paint ||= {});
+      if (l.type === 'raster') Object.assign(p, { 'raster-brightness-max': 0.3, 'raster-saturation': -0.6 });
+      if (l.type === 'symbol') {
+        if (/shield/.test(l.id)) continue;
+        p['text-color'] = LABELS.find(([re]) => re.test(l.id))[1];
+        p['text-halo-color'] = '#101417';
+        p['icon-opacity'] = 0.75;
+        continue;
+      }
+      if (l.id === 'road_area_pattern') { p['fill-opacity'] = 0.1; continue; }
+      const rule = NIGHT.find(([re]) => re.test(l.id));
+      if (rule && rule[1].startsWith(l.type === 'fill-extrusion' ? 'fill-extrusion' : l.type)) p[rule[1]] = rule[2];
+      if (l.type === 'fill') delete p['fill-outline-color'];
     }
+    return style;
+  }
+  let nightStyle = null;
+  async function styleFor(dark) {
+    if (!dark) return LIGHT;
+    nightStyle ||= fetch(LIGHT).then((r) => r.json()).then(night);
+    return nightStyle;
+  }
+
+  // The credits stay folded into their (i) button. MapLibre opens them
+  // again whenever a new style brings its own.
+  function fold() {
+    map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+  }
+  function restyle(s) {
+    map.setStyle(s, { diff: false });
+    map.once('idle', fold);
   }
 
   // Everything drawn by us. Runs again after every style change.
@@ -45,13 +96,23 @@
       add();
     };
     const path = (c, p = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: c || [] }, properties: p });
-    put('heat', { type: 'FeatureCollection', features: (heatData || []).map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lng, c.lat] }, properties: { n: c.riders } })) }, () =>
-      map.addLayer({ id: 'heat', type: 'heatmap', source: 'heat', paint: {
+    const cells = (heatData || []).map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lng, c.lat] }, properties: { n: c.riders, f: c.speeders || 0 } }));
+    put('heat', { type: 'FeatureCollection', features: cells }, () => {
+      // Busy roads glow softly; where riders speed the map turns red.
+      map.addLayer({ id: 'heat', type: 'heatmap', source: 'heat', filter: ['==', ['get', 'f'], 0], paint: {
         'heatmap-weight': ['min', 1, ['/', ['get', 'n'], 12]],
         'heatmap-radius': ['interpolate', ['exponential', 2], ['zoom'], 8, 3, 13, 18, 17, 90],
-        'heatmap-opacity': .7,
-        'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(255,107,53,0)', .2, '#f2b64a', .6, '#ff6b35', 1, '#c81e2c'],
-      } }, names));
+        'heatmap-opacity': .5,
+        'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(242,182,74,0)', .3, 'rgba(242,182,74,.6)', 1, '#f29a3a'],
+      } }, names);
+      map.addLayer({ id: 'fast', type: 'heatmap', source: 'heat', filter: ['>', ['get', 'f'], 0], paint: {
+        'heatmap-weight': ['interpolate', ['linear'], ['get', 'f'], 1, .45, 5, 1],
+        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 8, 1, 15, 2],
+        'heatmap-radius': ['interpolate', ['exponential', 2], ['zoom'], 8, 5, 13, 24, 17, 110],
+        'heatmap-opacity': .85,
+        'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(230,40,60,0)', .2, 'rgba(255,90,40,.7)', .5, '#e8283c', 1, '#9b1030'],
+      } }, names);
+    });
     put('route', path(routeData?.line, { faint: !!routeData?.faint }), () => {
       const faint = (a, b) => ['case', ['get', 'faint'], a, b];
       map.addLayer({ id: 'route-edge', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 10, 'line-opacity': faint(.6, 1) } }, names);
@@ -101,26 +162,32 @@
   const ahead = () => ({ left: 0, right: 0, top: Math.round(innerHeight * 0.42), bottom: 0 });
 
   window.MotoMap = {
-    init(id, dark, picked, followChanged, moved) {
+    init(id, dark, picked, followChanged, moved, opened, spotted) {
       onMove = moved;
+      onEvent = opened;
+      onSpot = spotted;
       onPick = picked;
       onFollow = followChanged;
       theme = dark ? 'dark' : 'light';
       let start = INDONESIA;
       try { start = JSON.parse(localStorage.getItem('moto.view')) || start; } catch {}
+      // The night style is built first; until then a plain dark ground.
+      const blank = { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#181d22' } }] };
       map = new maplibregl.Map({
-        container: id, style: STYLES[theme], ...start, attributionControl: { compact: true },
+        container: id, style: dark ? blank : LIGHT, ...start, attributionControl: { compact: true },
         pitchWithRotate: false, maxPitch: 55, fadeDuration: 150,
       });
+      if (dark) styleFor(true).then((s) => theme === 'dark' && restyle(s)).catch(() => {});
+      const far = () => map.getContainer().classList.toggle('far', map.getZoom() < 10);
+      map.on('zoomend', far);
+      far();
       map.touchZoomRotate.disableRotation();
       map.touchPitch.disable();
       map.on('styledata', draw);
-      map.on('style.load', brightenNight);
       // The style asks for a few icons its own sprite lacks.
       map.on('styleimagemissing', ({ id }) => map.hasImage(id) || map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }));
       map.on('load', draw);
-      // Start with the credits folded into their (i) button.
-      map.once('load', () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
+      map.once('load', fold);
       map.on('moveend', () => {
         const c = map.getCenter();
         localStorage.setItem('moto.view', JSON.stringify({ center: [c.lng, c.lat], zoom: map.getZoom() }));
@@ -159,7 +226,42 @@
 
     theme(dark) {
       const t = dark ? 'dark' : 'light';
-      if (map && t !== theme) map.setStyle(STYLES[(theme = t)]);
+      if (!map || t === theme) return;
+      theme = t;
+      styleFor(dark).then((s) => theme === t && restyle(s)).catch(() => {});
+    },
+
+    // [{id,kind,icon,title,when,live,lat,lng}]: stickers that say how long is left.
+    events(json) {
+      if (!map) return;
+      const seen = new Set();
+      for (const e of JSON.parse(json)) {
+        seen.add(e.id);
+        let m = events.get(e.id);
+        if (!m) {
+          const n = el('button', 'event-pin');
+          n.type = 'button';
+          const badge = el('span', 'event-pin-icon');
+          badge.innerHTML = `<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#${e.icon}"></use></svg>`;
+          const text = el('span', 'event-pin-text');
+          const title = el('b'), when = el('small');
+          text.append(title, when);
+          n.append(badge, text);
+          n.addEventListener('click', (ev) => { ev.stopPropagation(); onEvent(e.id); });
+          m = { n, title, when, marker: new maplibregl.Marker({ element: n, anchor: 'bottom' }).setLngLat([e.lng, e.lat]).addTo(map) };
+          events.set(e.id, m);
+        }
+        m.n.className = `event-pin ${e.kind}${e.live ? ' live' : ''}`;
+        m.n.setAttribute('aria-label', `${e.title}, ${e.when}`);
+        m.title.textContent = e.title;
+        m.when.textContent = e.when;
+        m.marker.setLngLat([e.lng, e.lat]);
+      }
+      for (const [id, m] of events) {
+        if (seen.has(id)) continue;
+        m.marker.remove();
+        events.delete(id);
+      }
     },
 
     // [{id,name,initials,face,photo,lat,lng,heading,speed,me,stale,sos,riding}]
@@ -278,6 +380,20 @@
         const n = el('div', 'stop');
         n.append(el('b', '', s.label), el('span', '', s.name));
         return new maplibregl.Marker({ element: n, anchor: 'center' }).setLngLat([s.lng, s.lat]).addTo(map);
+      }) : [];
+    },
+
+    // [{lat,lng,speeders}]: warning signs where riders speed.
+    spots(json) {
+      spotMarkers.forEach((m) => m.remove());
+      spotMarkers = map ? JSON.parse(json || '[]').map((p) => {
+        const n = el('button', 'spot-pin');
+        n.type = 'button';
+        n.setAttribute('aria-label', `Rawan ngebut, ${p.speeders} rider`);
+        n.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#triangle-alert"></use></svg>';
+        n.append(el('b', '', String(p.speeders)));
+        n.addEventListener('click', (e) => { e.stopPropagation(); onSpot(p.lat, p.lng); });
+        return new maplibregl.Marker({ element: n, anchor: 'center' }).setLngLat([p.lng, p.lat]).addTo(map);
       }) : [];
     },
 

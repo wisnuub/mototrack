@@ -64,7 +64,7 @@ async fn sync_hub(app: &App, group: Uuid) -> Result<()> {
     Ok(())
 }
 
-fn require_member(app: &App, group: Uuid, user: Uuid) -> Result<()> {
+pub(crate) fn require_member(app: &App, group: Uuid, user: Uuid) -> Result<()> {
     if app.hub.is_member(group, user) {
         Ok(())
     } else {
@@ -96,6 +96,7 @@ struct MemberRow {
     model: Option<String>,
     plate: Option<String>,
     photo: Option<Uuid>,
+    avatar: Option<Uuid>,
     sos: bool,
 }
 
@@ -116,11 +117,12 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
     let ids: Vec<Uuid> = groups.iter().map(|g| g.id).collect();
     let rows: Vec<MemberRow> = sqlx::query_as(
         "select m.group_id, u.id, u.name, u.username, b.brand, b.model, b.plate, p.id as photo,
-                s.user_id is not null as sos
+                a.id as avatar, s.user_id is not null as sos
          from members m
          join users u on u.id = m.user_id
          left join bikes b on b.user_id = u.id and b.main
          left join bike_photos p on p.bike_id = b.id and p.cover
+         left join avatars a on a.user_id = u.id
          left join sos s on s.user_id = u.id
          where m.group_id = any($1)
          order by u.name",
@@ -150,6 +152,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
                     bike_model: m.model,
                     plate: m.plate,
                     bike_photo: m.photo,
+                    avatar: m.avatar,
                     sos: m.sos,
                 })
                 .collect(),
@@ -510,7 +513,7 @@ async fn post_message(
     Ok(m)
 }
 
-async fn system_message(app: &App, group: Uuid, user: Uuid, body: &str) -> Result<()> {
+pub(crate) async fn system_message(app: &App, group: Uuid, user: Uuid, body: &str) -> Result<()> {
     post_message(app, group, user, MessageKind::System, body, None)
         .await
         .map(drop)

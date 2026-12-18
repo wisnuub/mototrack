@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds web, Android app and server, then puts them live on this PC.
-# Run from an elevated Git Bash: tools/release.sh
+# Run from an elevated Git Bash: tools/release.sh (or see "step" below)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -9,9 +9,15 @@ TRUNK=/e/Tools/trunk/trunk.exe
 export JAVA_HOME=E:/Tools/jdk-21.0.12.1+1 ANDROID_HOME=E:/Tools/android-sdk
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-(cd crates/web && "$TRUNK" build --release)
-(cd android && ./gradlew --console=plain -q assembleRelease)
-cargo build --release -p moto-server
+# Gradle cannot run under Windows sudo, so build first without it and then
+# install elevated: tools/release.sh build && sudo ... tools/release.sh install
+step=${1:-all}
+if [ "$step" != install ]; then
+  (cd crates/web && "$TRUNK" build --release)
+  (cd android && ./gradlew --console=plain -q assembleRelease)
+  cargo build --release -p moto-server
+fi
+[ "$step" = build ] && exit 0
 
 mkdir -p live
 rm -rf live/web.new

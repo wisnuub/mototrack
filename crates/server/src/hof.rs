@@ -25,6 +25,7 @@ struct Row {
     name: String,
     detail: Option<String>,
     brand: Option<String>,
+    avatar: Option<Uuid>,
     value: f64,
 }
 
@@ -57,9 +58,10 @@ macro_rules! riders {
             ", t as (select user_id, (",
             $value,
             ")::float8 as value from v group by user_id)
-             select rank() over (order by t.value desc) as rank, u.id, u.name, b.model as detail, b.brand, t.value
+             select rank() over (order by t.value desc) as rank, u.id, u.name, b.model as detail, b.brand, a.id as avatar, t.value
              from t join users u on u.id = t.user_id
              left join bikes b on b.user_id = u.id and b.main
+             left join avatars a on a.user_id = u.id
              order by rank, u.name limit 100"
         )
     };
@@ -70,6 +72,23 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
         HofBoard::Distance => riders!("sum(distance_m) / 1000"),
         HofBoard::Longest => riders!("max(distance_m) / 1000"),
         HofBoard::Days => riders!("count(distinct (started_at at time zone 'Asia/Jakarta')::date)"),
+        // Thanks from others for road news shared in the period.
+        HofBoard::Helpers => "with p as (
+               select case $1 when 'all' then '-infinity'::timestamptz
+                      else date_trunc($1, now() at time zone 'Asia/Jakarta') at time zone 'Asia/Jakarta' end as since
+             ), t as (
+               select e.user_id, count(*)::float8 as value, count(distinct e.id) as n
+               from p, events e join event_going x on x.event_id = e.id and x.user_id <> e.user_id
+               where e.kind = 'info' and e.created_at >= p.since
+               group by e.user_id
+             )
+             select rank() over (order by t.value desc) as rank, u.id, u.name,
+                    t.n || ' info jalan' as detail, b.brand, a.id as avatar, t.value
+             from t join users u on u.id = t.user_id
+             left join bikes b on b.user_id = u.id and b.main
+             left join avatars a on a.user_id = u.id
+             where not u.hof_hidden
+             order by rank, u.name limit 100",
         // Only kilometres ridden while a member count for the group.
         HofBoard::Groups => concat!(
             rides!(),
@@ -77,7 +96,7 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
                      from v join members m on m.user_id = v.user_id and v.started_at >= m.joined_at
                      group by m.group_id)
              select rank() over (order by t.value desc) as rank, g.id, g.name,
-                    t.n || ' rider' as detail, null::text as brand, t.value
+                    t.n || ' rider' as detail, null::text as brand, null::uuid as avatar, t.value
              from t join groups g on g.id = t.group_id order by rank, g.name limit 100"
         ),
     };
@@ -112,6 +131,7 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
                 name: r.name,
                 detail: r.detail,
                 bike_brand: r.brand,
+                avatar: r.avatar,
                 value: r.value,
             })
             .collect(),

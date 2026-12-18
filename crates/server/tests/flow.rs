@@ -380,6 +380,7 @@ async fn rides_and_hall_of_fame() {
         .call("GET", &format!("/rides/{}", r.id), &a.token, ())
         .await;
     assert_eq!(t.line.len(), 600);
+    assert!(t.ride.max_speed_kmh > 20.0, "{}", t.ride.max_speed_kmh);
     assert_eq!(
         api.status("GET", &format!("/rides/{}", r.id), &b.token, ())
             .await,
@@ -879,16 +880,16 @@ async fn garage_log_and_photos() {
     assert_eq!(add(b.token.clone(), jpeg(1)).await.0, StatusCode::NOT_FOUND);
     let html = b"<script>alert(1)</script>".to_vec();
     assert_eq!(add(a.token.clone(), html).await.0, StatusCode::BAD_REQUEST);
-    for n in 1..=8 {
+    for n in 1..=12 {
         assert_eq!(add(a.token.clone(), jpeg(n)).await.0, StatusCode::OK);
     }
     assert_eq!(
-        add(a.token.clone(), jpeg(9)).await.0,
+        add(a.token.clone(), jpeg(13)).await.0,
         StatusCode::BAD_REQUEST
     );
     let list: Vec<Bike> = api.call("GET", "/bikes", &a.token, ()).await;
     let p = list[0].photos.clone();
-    assert_eq!(p.len(), 8);
+    assert_eq!(p.len(), 12);
     let (code, body) = api
         .raw("GET", &format!("/photos/{}", p[0]), "", None, vec![])
         .await;
@@ -919,6 +920,7 @@ async fn garage_log_and_photos() {
         cost: Some(65_000),
         km: Some(km),
         day: day.into(),
+        photo: None,
     };
     let e: Vec<LogEntry> = api
         .call("POST", &log, &a.token, entry("oil", 9200, "2026-12-01"))
@@ -954,10 +956,283 @@ async fn garage_log_and_photos() {
         api.status("GET", &log, &b.token, ()).await,
         StatusCode::NOT_FOUND
     );
+    // A picture of the result joins the bike's photos.
+    let shot = format!("{log}/{}/photo", e[0].id);
+    assert_eq!(
+        api.raw("POST", &shot, &b.token, None, jpeg(20)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (code, body) = api.raw("POST", &shot, &a.token, None, jpeg(20)).await;
+    assert_eq!(code, StatusCode::OK);
+    let e: Vec<LogEntry> = serde_json::from_slice(&body).unwrap();
+    let shown = e[0].spec.photo.unwrap();
+    let l: Vec<Bike> = api.call("GET", "/bikes", &a.token, ()).await;
+    assert!(l[0].photos.contains(&shown));
     let e: Vec<LogEntry> = api
         .call("DELETE", &format!("{log}/{}", e[0].id), &a.token, ())
         .await;
     assert_eq!(e.len(), 1);
+
+    // Others see the bike and its modifications, never plates or costs.
+    let m = LogSpec {
+        kind: LogKind::Mod,
+        title: Some("Racing Boy".into()),
+        ..entry("rims", 9300, "2026-12-11")
+    };
+    let _: Vec<LogEntry> = api.call("POST", &log, &a.token, m).await;
+    let card: Rider = api
+        .call("GET", &format!("/riders/{}", a.user.id), &b.token, ())
+        .await;
+    assert_eq!(card.bikes[0].mods.len(), 1);
+    assert_eq!(card.bikes[0].mods[0].title.as_deref(), Some("Racing Boy"));
+    assert_eq!(card.verified_km, Some(0.0));
+    let raw = serde_json::to_string(&card).unwrap();
+    assert!(!raw.contains("65000") && !raw.contains("plate"), "{raw}");
+
+    // Profile photo: shown to the group, replaced with a new id.
+    let (code, body) = api
+        .raw("POST", "/me/avatar", &a.token, None, jpeg(30))
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    let me: Me = serde_json::from_slice(&body).unwrap();
+    let first = me.avatar.unwrap();
+    let (code, body) = api
+        .raw("GET", &format!("/avatars/{first}"), "", None, vec![])
+        .await;
+    assert_eq!((code, body), (StatusCode::OK, jpeg(30)));
+    let (_, body) = api
+        .raw("POST", "/me/avatar", &a.token, None, jpeg(31))
+        .await;
+    let me: Me = serde_json::from_slice(&body).unwrap();
+    assert_ne!(me.avatar, Some(first));
+    let gs: Vec<Group> = api.call("GET", "/groups", &a.token, ()).await;
+    assert_eq!(gs[0].members[0].avatar, me.avatar);
+    assert_eq!(
+        api.raw("POST", "/me/avatar", &a.token, None, b"GIF89a".to_vec())
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let me: Me = api.call("DELETE", "/me/avatar", &a.token, ()).await;
+    assert!(me.avatar.is_none());
+}
+
+#[tokio::test]
+async fn events_for_groups_and_everyone() {
+    let Some(api) = setup("moto_test_events").await else {
+        return;
+    };
+    let (a, b, c) = (
+        api.user("Andi").await,
+        api.user("Budi").await,
+        api.user("Cici").await,
+    );
+    let g: Group = api
+        .call("POST", "/groups", &a.token, NewGroup { name: "G".into() })
+        .await;
+    let now = moto_server::now_ms();
+    let hour = 3_600_000;
+    let spec = |kind, title: &str, lat, group| EventSpec {
+        kind,
+        title: title.into(),
+        note: None,
+        place: Place {
+            name: "Warpat".into(),
+            lat,
+            lng: 106.99,
+        },
+        starts_at: now + hour,
+        ends_at: now + 5 * hour,
+        group,
+    };
+    let near = "/events?s=-7&w=106&n=-6&e=107";
+    let list = |t: String| {
+        let api = &api;
+        async move { api.call::<Vec<Event>>("GET", near, &t, ()).await }
+    };
+
+    // Public: everyone in the area sees it, nobody outside it.
+    let open: Event = api
+        .call(
+            "POST",
+            "/events",
+            &a.token,
+            spec(EventKind::Ride, "Sunmori", -6.7, None),
+        )
+        .await;
+    assert!(open.mine && open.me_going && open.going == 1);
+    let seen = list(c.token.clone()).await;
+    assert_eq!(seen.len(), 1);
+    assert!(!seen[0].mine);
+    let far: Vec<Event> = api
+        .call("GET", "/events?s=-1&w=100&n=0&e=101", &c.token, ())
+        .await;
+    assert!(far.is_empty());
+
+    // Group: members only, wherever it is, and the chat hears about it.
+    let inner: Event = api
+        .call(
+            "POST",
+            "/events",
+            &a.token,
+            spec(EventKind::Meet, "Kopdar", 2.0, Some(g.id)),
+        )
+        .await;
+    assert_eq!(inner.group_name.as_deref(), Some("G"));
+    assert_eq!(list(a.token.clone()).await.len(), 2);
+    assert_eq!(list(c.token.clone()).await.len(), 1);
+    assert_eq!(
+        api.status("GET", &format!("/events/{}", inner.id), &c.token, ())
+            .await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api.status(
+            "POST",
+            "/events",
+            &c.token,
+            spec(EventKind::Meet, "Masuk", -6.7, Some(g.id))
+        )
+        .await,
+        StatusCode::NOT_FOUND
+    );
+    let msgs: Vec<ChatMessage> = api
+        .call("GET", &format!("/groups/{}/messages", g.id), &a.token, ())
+        .await;
+    assert!(msgs.iter().any(|m| m.body.contains("Kopdar")));
+
+    // Going.
+    let e: Event = api
+        .call(
+            "PUT",
+            &format!("/events/{}/going", open.id),
+            &c.token,
+            Going { going: true },
+        )
+        .await;
+    assert!(e.me_going && e.going == 2);
+    let e: Event = api
+        .call(
+            "PUT",
+            &format!("/events/{}/going", open.id),
+            &c.token,
+            Going { going: false },
+        )
+        .await;
+    assert!(!e.me_going && e.going == 1);
+
+    // Road news collects thanks from others, not from whoever shared it.
+    let news: Event = api
+        .call(
+            "POST",
+            "/events",
+            &b.token,
+            spec(EventKind::Info, "Razia", -6.7, None),
+        )
+        .await;
+    assert_eq!(news.going, 0);
+    let thanks = format!("/events/{}/going", news.id);
+    assert_eq!(
+        api.status("PUT", &thanks, &b.token, Going { going: true })
+            .await,
+        StatusCode::BAD_REQUEST
+    );
+    for t in [&a.token, &c.token] {
+        let _: Event = api.call("PUT", &thanks, t, Going { going: true }).await;
+    }
+    let card: Rider = api
+        .call("GET", &format!("/riders/{}", b.user.id), &a.token, ())
+        .await;
+    assert_eq!(card.thanks, 2);
+    let hof: Hof = api
+        .call("GET", "/hof?board=helpers&period=month", &a.token, ())
+        .await;
+    assert_eq!((hof.rows[0].id, hof.rows[0].value), (b.user.id, 2.0));
+
+    // Nonsense is refused.
+    let mut bad = vec![];
+    let mut s = spec(EventKind::Ride, "Lama", -6.7, None);
+    s.ends_at = s.starts_at + 80 * hour;
+    bad.push(s);
+    let mut s = spec(EventKind::Info, "Razia", -6.7, None);
+    s.ends_at = s.starts_at + 13 * hour;
+    bad.push(s);
+    let mut s = spec(EventKind::Ride, "Mundur", -6.7, None);
+    s.ends_at = s.starts_at - hour;
+    bad.push(s);
+    let mut s = spec(EventKind::Ride, "Lewat", -6.7, None);
+    (s.starts_at, s.ends_at) = (now - 3 * hour, now - hour);
+    bad.push(s);
+    bad.push(spec(EventKind::Ride, " ", -6.7, None));
+    bad.push(spec(EventKind::Ride, "Laut", 95.0, None));
+    for s in bad {
+        assert_eq!(
+            api.status("POST", "/events", &a.token, &s).await,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            s.title
+        );
+    }
+    // Five open public events at most.
+    for i in 0..4 {
+        let _: Event = api
+            .call(
+                "POST",
+                "/events",
+                &a.token,
+                spec(EventKind::Info, &format!("Info {i}"), -6.7, None),
+            )
+            .await;
+    }
+    assert_eq!(
+        api.status(
+            "POST",
+            "/events",
+            &a.token,
+            spec(EventKind::Info, "Lagi", -6.7, None)
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Three reports take a public event off everyone's map but its maker's.
+    let r = format!("/events/{}/report", open.id);
+    assert_eq!(
+        api.status("POST", &r, &a.token, ()).await,
+        StatusCode::BAD_REQUEST
+    );
+    let d = api.user("Dodi").await;
+    for t in [&b.token, &c.token, &d.token] {
+        assert_eq!(api.status("POST", &r, t, ()).await, StatusCode::NO_CONTENT);
+    }
+    let gone = |l: Vec<Event>| !l.iter().any(|e| e.id == open.id);
+    assert!(gone(list(c.token.clone()).await));
+    assert!(!gone(list(a.token.clone()).await));
+
+    // Only the maker or the group's owner deletes.
+    let path = format!("/events/{}", inner.id);
+    let _: Group = api
+        .call(
+            "POST",
+            "/groups/join",
+            &b.token,
+            JoinGroup {
+                code: g.code.clone(),
+            },
+        )
+        .await;
+    assert_eq!(
+        api.status("DELETE", &path, &b.token, ()).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api.status("DELETE", &path, &a.token, ()).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        api.status("GET", &path, &a.token, ()).await,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -1052,34 +1327,79 @@ async fn heat_needs_three_riders() {
     let Some(api) = setup("moto_test_heat").await else {
         return;
     };
-    let mut token = String::new();
+    let mut users = vec![];
     for (i, n) in ["Andi", "Budi", "Cici"].into_iter().enumerate() {
         let u = api.user(n).await;
-        // Everyone rides road A, only two ride road B; one twice.
-        for road in [0.0, 0.5, 0.5] {
+        // Everyone rides road A; only Andi and Budi ride road B, one twice.
+        // Budi speeds on both, Cici's reading is a glitch.
+        for road in [0.0, 0.3, 0.3] {
             if road > 0.0 && i == 2 {
                 continue;
             }
+            let kmh = [80.0f32, 112.0, 900.0][i];
             sqlx::query(
                 "with r as (insert into rides (user_id, seed, finished_at, verdict) values ($1, 'x', now(), 'verified') returning id)
-                 insert into ride_points select id, 0, -6.5 + $2, 106.8, true from r",
+                 insert into ride_points select id, 0, -6.5 + $2, 106.8, true, $3,
+                        '2026-12-18 15:30:00+00'::timestamptz from r",
             )
             .bind(u.user.id)
             .bind(road)
+            .bind(kmh)
             .execute(&api.state.db)
             .await
             .unwrap();
         }
-        token = u.token;
+        users.push(u);
     }
+    let token = &users[2].token;
     let cells: Vec<HeatCell> = api
-        .call("GET", "/heat?s=-7&w=106&n=-5&e=107", &token, ())
+        .call("GET", "/heat?s=-7&w=106&n=-5&e=107", token, ())
         .await;
-    assert_eq!(cells.len(), 1);
-    assert_eq!((cells[0].riders, cells[0].lat), (3, -6.5));
+    // Road B has two riders only, but someone speeds there.
+    let got: Vec<_> = cells
+        .iter()
+        .map(|c| (c.lat, c.riders, c.speeders))
+        .collect();
+    assert_eq!(got, [(-6.5, 3, 1), (-6.2, 2, 1)]);
     assert_eq!(
-        api.status("GET", "/heat?s=-11&w=95&n=6&e=141", &token, ())
+        api.status("GET", "/heat?s=-11&w=95&n=6&e=141", token, ())
             .await,
         StatusCode::BAD_REQUEST
+    );
+
+    // The spots, and on road B who sped and when.
+    let spots: Vec<SpeedSpot> = api
+        .call("GET", "/speeding?s=-7&w=106&n=-5&e=107", token, ())
+        .await;
+    assert_eq!(spots.len(), 2, "33 km apart, both stay");
+    let b = spots.iter().find(|s| (s.lat + 6.2).abs() < 1e-6).unwrap();
+    assert_eq!(b.lng, 106.8, "at the fastest point, not the cell middle");
+    assert_eq!((b.speeders, b.passes, b.top_kmh), (1, 2, 112.0));
+    assert_eq!(b.hours[22], 2, "15.30 UTC is 22.30 WIB");
+    let d: SpotDetail = api
+        .call("GET", "/speeding/spot?lat=-6.2012&lng=106.8011", token, ())
+        .await;
+    assert_eq!(d.riders.len(), 1);
+    assert_eq!((d.riders[0].name.as_str(), d.riders[0].passes), ("Budi", 2));
+    // Hidden from the Hall of Fame: counted, not named.
+    let _: Me = api
+        .call(
+            "PATCH",
+            "/me",
+            &users[1].token,
+            MePatch {
+                hof_hidden: Some(true),
+                ..Default::default()
+            },
+        )
+        .await;
+    let d: SpotDetail = api
+        .call("GET", "/speeding/spot?lat=-6.2&lng=106.8", token, ())
+        .await;
+    assert!(d.riders.is_empty() && d.hidden == 1);
+    assert_eq!(
+        api.status("GET", "/speeding/spot?lat=-6.5&lng=107.5", token, ())
+            .await,
+        StatusCode::NOT_FOUND
     );
 }
