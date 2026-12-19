@@ -2,6 +2,7 @@
 <resources>
     <color name="bg">#EDF0F2</color>
     <color name="bar">#FFFFFF</color>
-    <color name="accent">#FF6B35</color>
-    <color name="icon">#0C0C11</color>
+    <color name="accent">#FF2660</color>
+    <!-- Icon background and the opening animation behind the helmet. -->
+    <color name="icon">#14181C</color>
 </resources>

@@ -201,7 +201,7 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
                         title: e.spec.title.clone(),
                         when: community::when_short(&e.spec, now),
                         live: e.spec.starts_at <= now,
-                        official: e.by_official,
+                        official: e.by_badge == Some(moto_shared::api::Badge::Official),
                         poster: e.poster.map(community::poster_url),
                         lat: e.spec.place.lat,
                         lng: e.spec.place.lng,
@@ -896,6 +896,7 @@ fn MemberRow(id: Uuid, following: RwSignal<String>) -> impl IntoView {
                     <b>
                         {move || m.get().map(|m| m.name)}
                         {move || (id == st.my_id()).then_some(" (kamu)")}
+                        {move || m.get().and_then(|m| m.badge).map(|b| view! { <crate::community::Mark badge=b/> })}
                         <Show when=move || m.get().is_some_and(|m| m.owner)><Icon name="crown"/></Show>
                     </b>
                     {move || m.get().and_then(|m| m.titles.first().copied()).map(|b| view! { <crate::community::TitleChip board=b/> })}

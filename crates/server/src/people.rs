@@ -14,7 +14,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use moto_shared::api::{Me, Rider, RiderBike, RiderMod};
+use moto_shared::api::{Badge, Me, Rider, RiderBike, RiderMod};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -88,14 +88,14 @@ struct ModRow {
 /// Name, photo, bikes and their modifications. Plates, costs, notes and shop
 /// links stay private.
 async fn rider(State(app): State<App>, User(_): User, Path(id): Path<Uuid>) -> Result<Json<Rider>> {
-    let (name, username, hidden, avatar, official): (
+    let (name, username, hidden, avatar, badge): (
         String,
         Option<String>,
         bool,
         Option<Uuid>,
-        bool,
+        Option<String>,
     ) = sqlx::query_as(
-        "select u.name, u.username, u.hof_hidden, a.id, u.official
+        "select u.name, u.username, u.hof_hidden, a.id, u.badge
              from users u left join avatars a on a.user_id = u.id where u.id = $1",
     )
     .bind(id)
@@ -149,7 +149,7 @@ async fn rider(State(app): State<App>, User(_): User, Path(id): Path<Uuid>) -> R
         avatar,
         verified_km: (!hidden).then_some(km),
         thanks,
-        official,
+        badge: Badge::parse(badge.as_deref()),
         titles: crate::titles::of(&app, id).await?,
         bikes: bikes
             .into_iter()

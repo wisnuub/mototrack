@@ -45,7 +45,8 @@ fn App() -> impl IntoView {
             } else {
                 view! {
                     <main class="boot">
-                        <img src="/assets/logo.webp" width="132" height="132" alt="MotoTrack"/>
+                        <img src="/assets/logo.svg" width="96" height="96" alt=""/>
+                        <p class="wordmark">"Moto"<b>"Track"</b></p>
                         <Show when=move || !st.online.get()><p>"Menunggu sinyal"</p></Show>
                     </main>
                 }.into_any()

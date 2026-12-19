@@ -44,8 +44,9 @@ create table event_posters (
   jpeg     bytea not null
 );
 
--- Brands, clubs and dealers checked by hand: a badge, longer events, booking links.
-alter table users add column official boolean not null default false;
+-- Checked by hand: 'official' for brands, clubs and dealers, 'dev' for the
+-- people who make the app. Either gets longer events and booking links.
+alter table users add column badge text check (badge in ('official', 'dev'));
 
 create table event_going (
   event_id uuid not null references events on delete cascade,

@@ -27,6 +27,7 @@ struct Row {
     brand: Option<String>,
     avatar: Option<Uuid>,
     value: f64,
+    badge: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -58,7 +59,7 @@ macro_rules! riders {
             ", t as (select user_id, (",
             $value,
             ")::float8 as value from v group by user_id)
-             select rank() over (order by t.value desc) as rank, u.id, u.name, b.model as detail, b.brand, a.id as avatar, t.value
+             select rank() over (order by t.value desc) as rank, u.id, u.name, b.model as detail, b.brand, a.id as avatar, t.value, u.badge
              from t join users u on u.id = t.user_id
              left join bikes b on b.user_id = u.id and b.main
              left join avatars a on a.user_id = u.id
@@ -83,7 +84,7 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
                group by e.user_id
              )
              select rank() over (order by t.value desc) as rank, u.id, u.name,
-                    t.n || ' info jalan' as detail, b.brand, a.id as avatar, t.value
+                    t.n || ' info jalan' as detail, b.brand, a.id as avatar, t.value, u.badge
              from t join users u on u.id = t.user_id
              left join bikes b on b.user_id = u.id and b.main
              left join avatars a on a.user_id = u.id
@@ -96,7 +97,7 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
                      from v join members m on m.user_id = v.user_id and v.started_at >= m.joined_at
                      group by m.group_id)
              select rank() over (order by t.value desc) as rank, g.id, g.name,
-                    t.n || ' rider' as detail, null::text as brand, null::uuid as avatar, t.value
+                    t.n || ' rider' as detail, null::text as brand, null::uuid as avatar, t.value, null::text as badge
              from t join groups g on g.id = t.group_id order by rank, g.name limit 100"
         ),
     };
@@ -136,6 +137,7 @@ async fn hof(State(app): State<App>, User(me): User, Query(q): Query<Q>) -> Resu
                 bike_brand: r.brand,
                 avatar: r.avatar,
                 value: r.value,
+                badge: Badge::parse(r.badge.as_deref()),
                 titles: match q.board {
                     HofBoard::Groups => Vec::new(),
                     _ => titles.get(&r.id).cloned().unwrap_or_default(),

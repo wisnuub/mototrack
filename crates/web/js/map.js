@@ -120,7 +120,7 @@
     });
     put('track', path(trackData), () => {
       map.addLayer({ id: 'track-edge', type: 'line', source: 'track', layout: round, paint: { 'line-color': '#15191c', 'line-width': 9 } }, names);
-      map.addLayer({ id: 'track', type: 'line', source: 'track', layout: round, paint: { 'line-color': '#ff6b35', 'line-width': 5 } }, names);
+      map.addLayer({ id: 'track', type: 'line', source: 'track', layout: round, paint: { 'line-color': '#ff2660', 'line-width': 5 } }, names);
     });
   }
 

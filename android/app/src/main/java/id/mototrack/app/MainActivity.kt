@@ -43,7 +43,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this)
-        web.setBackgroundColor(getColor(R.color.bg))
+        web.setBackgroundColor(getColor(R.color.icon))
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

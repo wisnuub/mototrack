@@ -18,7 +18,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use moto_shared::{
-    api::{Event, EventKind, EventSpec, Going, Place},
+    api::{Badge, Event, EventKind, EventSpec, Going, Place},
     geo::valid_latlng,
 };
 use serde::Deserialize;
@@ -57,7 +57,7 @@ struct Row {
     price: Option<i64>,
     booking: Option<String>,
     poster: Option<Uuid>,
-    by_official: bool,
+    by_badge: Option<String>,
     group_id: Option<Uuid>,
     group_name: Option<String>,
     user_id: Uuid,
@@ -103,7 +103,7 @@ impl From<Row> for Event {
             by: r.user_id,
             by_name: r.by_name,
             by_avatar: r.by_avatar,
-            by_official: r.by_official,
+            by_badge: Badge::parse(r.by_badge.as_deref()),
             poster: r.poster,
             going: r.going,
             me_going: r.me_going,
@@ -114,12 +114,12 @@ impl From<Row> for Event {
 
 /// Events I can see that are not over yet. Public ones only inside the area,
 /// unless one id is asked for; those of my groups wherever they are. Reports
-/// do not take down what an official account posts: those were checked.
+/// do not take down what a checked account posts.
 async fn load(app: &App, me: Uuid, only: Option<Uuid>, area: Option<&Area>) -> Result<Vec<Event>> {
     let a = area.map_or([0.0; 4], |a| [a.s, a.n, a.w, a.e]);
     let rows: Vec<Row> = sqlx::query_as(
         "select e.id, e.kind, e.title, e.note, e.place_name, e.lat, e.lng, e.starts_at, e.ends_at,
-                e.price, e.booking, ps.id as poster, u.official as by_official,
+                e.price, e.booking, ps.id as poster, u.badge as by_badge,
                 e.group_id, g.name as group_name, e.user_id, u.name as by_name, av.id as by_avatar,
                 (select count(*) from event_going x where x.event_id = e.id) as going,
                 exists(select 1 from event_going x where x.event_id = e.id and x.user_id = $1) as me_going,
@@ -132,7 +132,7 @@ async fn load(app: &App, me: Uuid, only: Option<Uuid>, area: Option<&Area>) -> R
          where e.ends_at > now()
            and ($2::uuid is null or e.id = $2)
            and case when e.group_id is null then
-                 (e.user_id = $1 or u.official or (select count(*) from event_reports r where r.event_id = e.id) < $7)
+                 (e.user_id = $1 or u.badge is not null or (select count(*) from event_reports r where r.event_id = e.id) < $7)
                  and ($2::uuid is not null or (e.lat between $3 and $4 and e.lng between $5 and $6))
                else exists(select 1 from members m where m.group_id = e.group_id and m.user_id = $1) end
          order by e.starts_at, e.id limit 300",
@@ -235,7 +235,8 @@ async fn create(
     let title = clean_name(&b.title, "Judul", 60)?;
     let note = optional(b.note, 500)?;
     let place = clean_name(&b.place.name, "Nama tempat", 80)?;
-    let official: bool = sqlx::query_scalar("select official from users where id = $1")
+    // Checked accounts: brands, clubs, dealers and the app's makers.
+    let official: bool = sqlx::query_scalar("select badge is not null from users where id = $1")
         .bind(me)
         .fetch_one(&app.db)
         .await?;

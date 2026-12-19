@@ -3,7 +3,7 @@
 
 use crate::{
     api,
-    community::TitleChip,
+    community::{Mark, TitleChip},
     fmt,
     store::{Sheet, store},
     ui::*,
@@ -127,7 +127,7 @@ fn Board(rows: Vec<HofRow>, board: &'static str) -> impl IntoView {
                     _ => ().into_any(),
                 }}
                 <span>
-                    <b>{r.name}</b>
+                    <b>{r.name}{r.badge.map(|b| view! { <Mark badge=b/> })}</b>
                     {r.titles.first().map(|b| view! { <TitleChip board=*b/> })}
                     {r.detail.map(|d| view! { <small>{d}</small> })}
                 </span>

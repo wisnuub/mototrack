@@ -4,6 +4,13 @@
   font-weight: 100 900;
   font-display: swap;
 }
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("/assets/fonts/chakra-petch-latin-700-italic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
 
 :root {
   color-scheme: light;
@@ -13,8 +20,12 @@
   --ink: #15191c;
   --muted: #59656d;
   --line: #d9dfe3;
-  --accent: #ff6b35;
-  --on-accent: #15191c;
+  /* Brand: #ff2660 fills big buttons and marks; the deeper one carries
+     small white text, which the bright one is too light for. */
+  --brand: #ff2660;
+  --brand-deep: #e0124f;
+  --accent: var(--brand);
+  --on-accent: #fff;
   --sign: #006b4a;
   --ok: #00784f;
   --warn: #8a5a00;
@@ -96,7 +107,10 @@ h3 { font-size: 1rem; font-weight: 800; margin-top: 8px; }
 .round.confirm.asking { width: auto; padding: 0 8px; }
 .btn.plain { background: none; color: var(--muted); }
 .btn.live { background: var(--sign); color: #fff; }
-.btn.sos { background: #c81e2c; color: #fff; font-weight: 900; letter-spacing: .04em; overflow: hidden; }
+/* Not the brand colour: an emergency button must never pass for "Mulai riding". */
+.btn.sos { background: #fde8ea; color: #c81e2c; box-shadow: inset 0 0 0 2.5px #c81e2c; font-weight: 900; letter-spacing: .04em; overflow: hidden; }
+:root[data-theme="dark"] .btn.sos { background: #3a1418; color: #ff6b75; box-shadow: inset 0 0 0 2.5px #ff6b75; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.sos { background: #3a1418; color: #ff6b75; box-shadow: inset 0 0 0 2.5px #ff6b75; } }
 .btn:active, .round:active { filter: brightness(.93); }
 .btn em, nav em, .badge {
   font-style: normal; font-size: .75rem; font-weight: 800; line-height: 20px;
@@ -194,6 +208,9 @@ h3 { font-size: 1rem; font-weight: 800; margin-top: 8px; }
 /* ---- Frame ---- */
 
 .boot { height: 100%; display: grid; place-content: center; justify-items: center; gap: 16px; }
+/* The MotoTrack wordmark: Chakra Petch bold italic, "Track" in brand pink. */
+.boot .wordmark, .auth-intro .wordmark { font: italic 700 2.4rem/1 "Chakra Petch", Overpass, sans-serif; letter-spacing: -.01em; color: var(--ink); }
+.wordmark b { font-weight: inherit; color: var(--brand); }
 .shell { position: fixed; inset: 0; }
 #map { position: absolute; inset: 0; background: var(--bg); }
 .offline {
@@ -472,7 +489,7 @@ dd { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; w
 .bubble .who { flex-basis: 100%; font-size: .86rem; color: var(--ok); }
 .bubble p { overflow-wrap: anywhere; white-space: pre-wrap; }
 .bubble time { margin-left: auto; font-size: .74rem; color: var(--muted); }
-.bubble.mine { align-self: end; border-radius: 16px 16px 5px 16px; background: var(--accent); color: var(--on-accent); }
+.bubble.mine { align-self: end; border-radius: 16px 16px 5px 16px; background: var(--brand-deep); color: #fff; }
 .bubble.mine time { color: inherit; opacity: .75; }
 .bubble.mine .btn { background: rgb(255 255 255 / .55); color: #15191c; }
 .bubble.quick p { font-weight: 800; }
@@ -798,11 +815,11 @@ dd { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; w
 .spot-pin .icon { width: 17px; height: 17px; }
 .heat-legend strong { color: #c81e2c; }
 .btn.thanks { background: var(--raised); }
-.btn.thanks .icon { color: #e0245e; }
-.btn.thanks.on { background: #e0245e; color: #fff; }
+.btn.thanks .icon { color: var(--brand); }
+.btn.thanks.on { background: var(--brand-deep); color: #fff; }
 .btn.thanks.on .icon { color: #fff; fill: currentColor; }
 .thanks-count { display: inline-flex; align-items: center; gap: 4px; }
-.thanks-count .icon { width: 15px; height: 15px; color: #e0245e; }
+.thanks-count .icon { width: 15px; height: 15px; color: var(--brand); }
 .btn.thanks small { color: inherit; opacity: .8; }
 .hof { display: grid; gap: 16px; }
 .community > .segments { display: grid; grid-template-columns: 1fr 1fr; margin: 0; padding: 2px 0; }
@@ -810,12 +827,11 @@ dd { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; w
 .community > .segments button .icon { width: 16px; height: 16px; }
 
 /* Official accounts, prices, posters */
-.official { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 7px 0 4px; border-radius: 10px; background: #e3effd; color: #0b5cc4; font-size: .74rem; font-weight: 800; vertical-align: 2px; white-space: nowrap; }
-.official .icon { width: 14px; height: 14px; }
-:root[data-theme="dark"] .official { background: #13304f; color: #8cc4ff; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .official { background: #13304f; color: #8cc4ff; } }
+.mark-official { display: inline-flex; flex: none; margin-left: 4px; vertical-align: -3px; }
+.mark-official .icon { width: 1.05em; height: 1.05em; }
+.mark-dev { display: inline-flex; flex: none; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 7px 0 5px; border-radius: 8px; background: var(--brand); color: #fff; font-size: .72rem; font-weight: 800; letter-spacing: .02em; vertical-align: 2px; white-space: nowrap; }
+.mark-dev .icon { width: 12px; height: 12px; }
 .event-row .by { display: flex; align-items: center; gap: 2px; }
-.event-row .by .official { margin: 0 4px 0 0; }
 .event-row.brand { box-shadow: inset 0 0 0 2px #2f7fe0; }
 .event-side .price { font-weight: 800; color: var(--ink); }
 .event-badge.poster { padding: 0; overflow: hidden; background: var(--raised); }
@@ -844,3 +860,5 @@ a.btn { text-decoration: none; }
 .holders .row-text { display: grid; gap: 2px; justify-items: start; }
 .holders .row-text small { color: var(--muted); }
 .holders .avatar { width: 44px; height: 44px; }
+
+.btn.primary { font-weight: 800; }

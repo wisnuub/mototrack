@@ -1,5 +1,6 @@
 use anyhow::Context;
 use moto_server::{attest::Policy, open_db, router, state, watch_revocations};
+use moto_shared::api::Badge;
 use std::{env, path::PathBuf};
 
 fn var(name: &str, default: &str) -> String {
@@ -20,23 +21,26 @@ async fn main() -> anyhow::Result<()> {
     let url = env::var("DATABASE_URL").context("DATABASE_URL is not set")?;
     let db = open_db(&url, &var("DB_SCHEMA", "moto")).await?;
 
-    // `moto-server official <username or email> [off]`: marks a brand, club
-    // or dealer as checked by hand.
+    // `moto-server badge <username or email> official|dev|none`: marks an
+    // account checked by hand, a brand, club or dealer, or the app's makers.
     let args: Vec<String> = env::args().skip(1).collect();
-    if let [cmd, who, rest @ ..] = &args[..]
-        && cmd == "official"
+    if let [cmd, who, what] = &args[..]
+        && cmd == "badge"
     {
-        let on = !matches!(rest, [x] if x == "off");
+        let badge = match what.as_str() {
+            "none" => None,
+            w => Some(Badge::parse(Some(w)).context("badge is official, dev or none")?),
+        };
         let name: Option<String> = sqlx::query_scalar(
-            "update users set official = $2 where lower(username) = lower($1) or lower(email) = lower($1)
+            "update users set badge = $2 where lower(username) = lower($1) or lower(email) = lower($1)
              returning name",
         )
         .bind(who)
-        .bind(on)
+        .bind(badge.map(Badge::as_str))
         .fetch_optional(&db)
         .await?;
         match name {
-            Some(n) => println!("{n}: official = {on}"),
+            Some(n) => println!("{n}: badge = {what}"),
             None => anyhow::bail!("no user {who}"),
         }
         return Ok(());

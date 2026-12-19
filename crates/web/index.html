@@ -7,9 +7,11 @@
   <meta name="description" content="Peta live, intercom, dan Hall of Fame untuk grup riding.">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0e1215" media="(prefers-color-scheme: dark)">
-  <link rel="icon" href="/assets/icon-192.png">
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <link rel="manifest" href="/assets/app.webmanifest">
   <link rel="preload" href="/assets/fonts/overpass-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/chakra-petch-latin-700-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/vendor/maplibre-gl.css">
   <link data-trunk rel="css" href="style.css">
   <link data-trunk rel="copy-dir" href="assets">
@@ -24,5 +26,7 @@
   <script data-trunk src="js/photo.js"></script>
   <link data-trunk rel="rust" data-wasm-opt="z" data-wasm-opt-params="--all-features">
 </head>
-<body></body>
+<body>
+  <script data-trunk src="js/intro.js"></script>
+</body>
 </html>

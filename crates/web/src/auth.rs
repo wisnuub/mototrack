@@ -40,7 +40,8 @@ pub fn AuthPage() -> impl IntoView {
     view! {
         <main class="auth">
             <div class="auth-intro">
-                <img src="/assets/logo.webp" width="132" height="132" alt="MotoTrack"/>
+                <img src="/assets/logo.svg" width="96" height="96" alt=""/>
+                <p class="wordmark">"Moto"<b>"Track"</b></p>
                 <h1>"Satu grup, satu peta, satu obrolan."</h1>
                 <p>"Lihat posisi teman riding, ngobrol lewat intercom Bluetooth, dan kumpulkan kilometer yang benar-benar kamu jalani."</p>
             </div>

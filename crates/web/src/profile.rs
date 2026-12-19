@@ -41,7 +41,7 @@ pub fn MeTab() -> impl IntoView {
                 <div>
                     <h1>{move || st.me.with(|m| m.as_ref().map(|m| m.name.clone()))}</h1>
                     <small>{move || st.me.with(|m| m.as_ref().and_then(|m| m.username.clone()).map(|u| format!("@{u}")))}</small>
-                    {move || st.me.with(|m| m.as_ref().is_some_and(|m| m.official)).then(|| view! { <crate::community::Official/> })}
+                    {move || st.me.with(|m| m.as_ref().and_then(|m| m.badge)).map(|b| view! { <crate::community::Mark badge=b/> })}
                 </div>
                 <p class="total"><b>{move || fmt::num(counted(), 0)}</b>" km terverifikasi"</p>
             </header>

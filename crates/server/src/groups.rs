@@ -98,6 +98,7 @@ struct MemberRow {
     photo: Option<Uuid>,
     avatar: Option<Uuid>,
     sos: bool,
+    badge: Option<String>,
 }
 
 async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
@@ -117,7 +118,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
     let ids: Vec<Uuid> = groups.iter().map(|g| g.id).collect();
     let rows: Vec<MemberRow> = sqlx::query_as(
         "select m.group_id, u.id, u.name, u.username, b.brand, b.model, b.plate, p.id as photo,
-                a.id as avatar, s.user_id is not null as sos
+                a.id as avatar, s.user_id is not null as sos, u.badge
          from members m
          join users u on u.id = m.user_id
          left join bikes b on b.user_id = u.id and b.main
@@ -155,6 +156,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
                     bike_photo: m.photo,
                     avatar: m.avatar,
                     sos: m.sos,
+                    badge: Badge::parse(m.badge.as_deref()),
                     titles: titles.get(&m.id).cloned().unwrap_or_default(),
                 })
                 .collect(),

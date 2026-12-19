@@ -37,10 +37,37 @@ pub struct Me {
     #[serde(default)]
     pub avatar: Option<Uuid>,
     #[serde(default)]
-    pub official: bool,
+    pub badge: Option<Badge>,
     /// Titles won last month.
     #[serde(default)]
     pub titles: Vec<HofBoard>,
+}
+
+/// A mark given by hand to an account that was checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Badge {
+    /// A brand, club or dealer.
+    Official,
+    /// Makes the app.
+    Dev,
+}
+
+impl Badge {
+    pub fn parse(s: Option<&str>) -> Option<Badge> {
+        match s? {
+            "official" => Some(Badge::Official),
+            "dev" => Some(Badge::Dev),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Badge::Official => "official",
+            Badge::Dev => "dev",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +119,8 @@ pub struct Member {
     /// Last shared position, absent when the rider is hidden.
     pub last: Option<RiderPos>,
     pub sos: bool,
+    #[serde(default)]
+    pub badge: Option<Badge>,
     /// Titles won last month.
     #[serde(default)]
     pub titles: Vec<HofBoard>,
@@ -323,9 +352,9 @@ pub struct Event {
     pub by: Uuid,
     pub by_name: String,
     pub by_avatar: Option<Uuid>,
-    /// Made by a brand or club checked by hand.
+    /// Made by an account checked by hand.
     #[serde(default)]
-    pub by_official: bool,
+    pub by_badge: Option<Badge>,
     #[serde(default)]
     pub poster: Option<Uuid>,
     /// Going to a ride or meetup; for road news, thanks.
@@ -353,7 +382,7 @@ pub struct Rider {
     #[serde(default)]
     pub thanks: i64,
     #[serde(default)]
-    pub official: bool,
+    pub badge: Option<Badge>,
     /// Titles won last month.
     #[serde(default)]
     pub titles: Vec<HofBoard>,
@@ -547,6 +576,8 @@ pub struct HofRow {
     pub me: bool,
     #[serde(default)]
     pub titles: Vec<HofBoard>,
+    #[serde(default)]
+    pub badge: Option<Badge>,
 }
 
 /// Winner of a finished month.

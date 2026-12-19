@@ -121,10 +121,20 @@ pub fn TitleChip(board: HofBoard) -> impl IntoView {
         .map(|t| view! { <span class="title-chip"><Icon name="trophy"/>{t}</span> })
 }
 
-/// The mark of a brand, club or dealer checked by hand.
+/// The mark of an account checked by hand: a blue check for brands, clubs
+/// and dealers, a Dev chip for the app's makers.
 #[component]
-pub fn Official() -> impl IntoView {
-    view! { <span class="official" title="Akun resmi"><Icon name="badge-check"/>"Resmi"</span> }
+pub fn Mark(badge: Badge) -> impl IntoView {
+    match badge {
+        Badge::Official => view! {
+            <span class="mark-official" title="Akun resmi" role="img" aria-label="Akun resmi"><Icon name="verified"/></span>
+        }
+        .into_any(),
+        Badge::Dev => view! {
+            <span class="mark-dev" title="Pembuat MotoTrack"><Icon name="code"/>"Dev"</span>
+        }
+        .into_any(),
+    }
 }
 
 const PARTS: [(&str, &str); 4] = [
@@ -178,7 +188,7 @@ fn Events(info: bool) -> impl IntoView {
                     .filter(|e| match f {
                         1 => e.spec.group.is_some(),
                         2 => e.spec.group.is_none(),
-                        3 => e.by_official,
+                        3 => e.by_badge.is_some(),
                         _ => true,
                     })
                     .collect();
@@ -284,7 +294,7 @@ fn EventRow(e: Event) -> impl IntoView {
     };
     view! {
         <li>
-            <button class="event-row" class:brand=e.by_official on:click=move |_| st.sheet.set(Some(Sheet::Event(id)))>
+            <button class="event-row" class:brand=e.by_badge == Some(Badge::Official) on:click=move |_| st.sheet.set(Some(Sheet::Event(id)))>
                 {match e.poster {
                     Some(p) => view! { <span class="event-badge poster"><img src=poster_url(p) alt="" loading="lazy"/></span> }.into_any(),
                     None => view! { <span class=format!("event-badge {class}")><Icon name=icon/></span> }.into_any(),
@@ -293,7 +303,7 @@ fn EventRow(e: Event) -> impl IntoView {
                     <b>{e.spec.title.clone()}</b>
                     <small class="when" class:live=move || line.get().0>{move || line.get().1}</small>
                     <small>{e.spec.place.name.clone()}{far}</small>
-                    {e.by_official.then(|| view! { <small class="by"><Official/>{e.by_name.clone()}</small> })}
+                    {e.by_badge.map(|b| view! { <small class="by">{e.by_name.clone()}<Mark badge=b/></small> })}
                 </span>
                 <span class="event-side">
                     {match (&e.group_name, e.spec.kind) {
@@ -420,7 +430,7 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
                 })}
                 <button class="who" on:click=move |_| st.sheet.set(Some(Sheet::Rider(by)))>
                     <span class="avatar"><Face avatar=e.by_avatar name=e.by_name.clone()/></span>
-                    <span><small>{if info { "Dikabarkan oleh" } else { "Dibuat oleh" }}</small><b>{e.by_name.clone()}{e.by_official.then(|| view! { <Official/> })}</b></span>
+                    <span><small>{if info { "Dikabarkan oleh" } else { "Dibuat oleh" }}</small><b>{e.by_name.clone()}{e.by_badge.map(|b| view! { <Mark badge=b/> })}</b></span>
                     <Icon name="chevron-right"/>
                 </button>
                 <div class="row-buttons">
@@ -463,7 +473,7 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
                 })}
                 <div class="row-buttons">
                     {e.mine.then(|| view! { <ConfirmButton class="btn small" label=if info { "Hapus info" } else { "Hapus acara" } text="Hapus" action=remove/> })}
-                    {(public && !own && !e.by_official).then(|| view! {
+                    {(public && !own && e.by_badge.is_none()).then(|| view! {
                         <button class="btn small quiet" on:click=move |_| report()><Icon name="flag"/>"Laporkan"</button>
                     })}
                 </div>
@@ -492,7 +502,7 @@ pub fn NewEventForm(at: Option<Place>, info: bool) -> impl IntoView {
     let st = store();
     let official = st
         .me
-        .with_untracked(|m| m.as_ref().is_some_and(|m| m.official));
+        .with_untracked(|m| m.as_ref().is_some_and(|m| m.badge.is_some()));
     let kind = RwSignal::new(if info {
         EventKind::Info
     } else {
@@ -768,7 +778,7 @@ pub fn RiderSheet(id: Uuid) -> impl IntoView {
             <div class="rider-head">
                 <span class="avatar big"><Face avatar=r.avatar name=r.name.clone()/></span>
                 <div>
-                    <h3>{r.name.clone()}{r.official.then(|| view! { <Official/> })}</h3>
+                    <h3>{r.name.clone()}{r.badge.map(|b| view! { <Mark badge=b/> })}</h3>
                     <small>{r.username.clone().map(|u| format!("@{u}"))}</small>
                     {r.verified_km.map(|k| view! { <small><b>{fmt::num(k, 0)}</b>" km terverifikasi"</small> })}
                     {(r.thanks > 0).then(|| view! { <small class="thanks-count"><Icon name="heart"/><b>{r.thanks}</b>" terima kasih untuk info jalannya"</small> })}

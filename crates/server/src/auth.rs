@@ -82,7 +82,7 @@ async fn new_session(app: &App, user: Uuid) -> Result<Session> {
 }
 
 pub async fn load_me(app: &App, user: Uuid) -> Result<Me> {
-    let (id, name, username, email, hof_hidden, avatar, official) = sqlx::query_as::<
+    let (id, name, username, email, hof_hidden, avatar, badge) = sqlx::query_as::<
         _,
         (
             Uuid,
@@ -91,10 +91,10 @@ pub async fn load_me(app: &App, user: Uuid) -> Result<Me> {
             String,
             bool,
             Option<Uuid>,
-            bool,
+            Option<String>,
         ),
     >(
-        "select u.id, u.name, u.username, u.email, u.hof_hidden, a.id, u.official
+        "select u.id, u.name, u.username, u.email, u.hof_hidden, a.id, u.badge
              from users u left join avatars a on a.user_id = u.id where u.id = $1",
     )
     .bind(user)
@@ -108,7 +108,7 @@ pub async fn load_me(app: &App, user: Uuid) -> Result<Me> {
         email,
         hof_hidden,
         avatar,
-        official,
+        badge: Badge::parse(badge.as_deref()),
     })
 }
 

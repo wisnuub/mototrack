@@ -1233,13 +1233,13 @@ async fn events_for_groups_and_everyone() {
     let mut s = spec(EventKind::Meet, "Kopdar berbayar", -6.7, Some(g.id));
     s.price = Some(25_000);
     let paid: Event = api.call("POST", "/events", &a.token, &s).await;
-    assert_eq!((paid.spec.price, paid.by_official), (Some(25_000), false));
+    assert_eq!((paid.spec.price, paid.by_badge), (Some(25_000), None));
     s.booking = Some("0812-3456-7890".into());
     assert_eq!(
         api.status("POST", "/events", &a.token, &s).await,
         StatusCode::BAD_REQUEST
     );
-    sqlx::query("update users set official = true where id = $1")
+    sqlx::query("update users set badge = 'official' where id = $1")
         .bind(c.user.id)
         .execute(&api.state.db)
         .await
@@ -1248,7 +1248,7 @@ async fn events_for_groups_and_everyone() {
     s.booking = Some("0812-3456-7890".into());
     s.ends_at = s.starts_at + 10 * 24 * hour;
     let brand: Event = api.call("POST", "/events", &c.token, &s).await;
-    assert!(brand.by_official);
+    assert_eq!(brand.by_badge, Some(Badge::Official));
     assert_eq!(brand.spec.booking.as_deref(), Some("6281234567890"));
     for wrong in ["http://x.id", "javascript:alert(1)", "halo", "12"] {
         s.booking = Some(wrong.into());

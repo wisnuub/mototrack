@@ -3,6 +3,7 @@
     <style name="App" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
-        <item name="android:windowBackground">@color/bg</item>
+        <!-- Same dark as the opening animation, so launch has no light flash. -->
+        <item name="android:windowBackground">@color/icon</item>
     </style>
 </resources>
