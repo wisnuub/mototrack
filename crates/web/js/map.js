@@ -131,7 +131,10 @@
     const arrow = el('div', 'rider-arrow');
     const face = el('div', 'rider-face');
     const tag = el('div', 'rider-tag');
-    root.append(arrow, face, tag);
+    // Three hopping dots, shown while the phone says nothing.
+    const wait = el('div', 'rider-wait');
+    wait.append(el('b'), el('b'), el('b'));
+    root.append(arrow, face, tag, wait);
     return { root, arrow, face, tag };
   }
 
