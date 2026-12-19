@@ -5,6 +5,9 @@ use crate::{api::Place, geo::distance_m};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_STOPS: usize = 12;
+/// A rider who missed a turn by less than this is told to turn back; further
+/// away, a new route is cheaper than going back.
+pub const TURN_BACK_M: f64 = 150.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +63,9 @@ pub struct Route {
 pub struct RouteQuery {
     /// Latitude, longitude; the first one is the start.
     pub points: Vec<(f64, f64)>,
+    /// For riding now: go around roads reported closed, jammed or flooded.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// A route with a name, kept in an account or shared with a group.
@@ -149,6 +155,18 @@ fn project(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
         0.0
     };
     ((px - bx * t).hypot(py - by * t), t)
+}
+
+/// Metres from p to the closest point of a line.
+pub fn distance_to_line(p: (f64, f64), line: &[(f64, f64)]) -> f64 {
+    match line {
+        [] => f64::INFINITY,
+        [one] => crate::geo::distance_m(p, *one),
+        _ => line
+            .windows(2)
+            .map(|w| project(p, w[0], w[1]).0)
+            .fold(f64::INFINITY, f64::min),
+    }
 }
 
 /// Douglas-Peucker: drops points that stay within `tolerance` metres.
@@ -245,6 +263,9 @@ pub struct Guide {
     pub left_secs: f64,
     /// Left the route; a new one is needed.
     pub off: bool,
+    /// Just missed a turn: turn around instead of a new route.
+    #[serde(default)]
+    pub back: bool,
     pub arrived: bool,
     /// Stops already behind the rider.
     pub passed: usize,
@@ -263,6 +284,8 @@ pub struct Navigator {
     /// Announcement already made: step and how close it was.
     said: (usize, u8),
     lost: u8,
+    /// Has been on the route at least once; only then can a turn be missed.
+    joined: bool,
     guide: Guide,
 }
 
@@ -290,6 +313,7 @@ impl Navigator {
             at: 0.0,
             said: (0, 0),
             lost: 0,
+            joined: false,
             guide: Guide::default(),
         };
         me.measure();
@@ -351,6 +375,32 @@ impl Navigator {
         (best.1, best.2)
     }
 
+    /// The point on the line `m` metres from the start.
+    fn point(&self, m: f64) -> (f64, f64) {
+        let i = self
+            .along
+            .partition_point(|x| *x <= m)
+            .saturating_sub(1)
+            .min(self.line.len() - 2);
+        let span = (self.along[i + 1] - self.along[i]).max(1e-9);
+        let t = ((m - self.along[i]) / span).clamp(0.0, 1.0);
+        let (a, b) = (self.line[i], self.line[i + 1]);
+        (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+    }
+
+    /// Whether one of these spots lies on the route ahead, within the next
+    /// `ahead_m` metres. Spots already behind the rider do not count.
+    pub fn blocked(&self, spots: &[(f64, f64)], ahead_m: f64) -> bool {
+        let (from, to) = (self.at, self.at + ahead_m);
+        spots.iter().any(|p| {
+            (0..self.line.len() - 1).any(|i| {
+                self.along[i + 1] >= from
+                    && self.along[i] <= to
+                    && project(*p, self.line[i], self.line[i + 1]).0 < 30.0
+            })
+        })
+    }
+
     /// Distances and the next step for the current position.
     fn measure(&mut self) {
         let steps = &self.trip.route.steps;
@@ -387,11 +437,21 @@ impl Navigator {
         }
         if hit.0 > limit {
             self.lost = self.lost.saturating_add(1);
-            self.guide.off = self.lost >= 5;
+            if self.lost >= 5 {
+                // Close to where the route was left: going back is quicker.
+                let back = self.joined && distance_m(p, self.point(self.at)) <= TURN_BACK_M;
+                if back && !self.guide.back {
+                    self.guide.say = Some("Putar balik, kamu melewatkan belokan".into());
+                }
+                self.guide.back = back;
+                self.guide.off = !back;
+            }
             return &self.guide;
         }
         self.lost = 0;
+        self.joined = true;
         self.guide.off = false;
+        self.guide.back = false;
         self.at = hit.1;
         self.measure();
 
@@ -555,6 +615,51 @@ mod tests {
         for _ in 0..9 {
             assert!(!n.update(away, 500.0, 10.0).off);
         }
+    }
+
+    #[test]
+    fn a_missed_turn_close_by_means_turn_back() {
+        let mut n = Navigator::new(trip()).unwrap();
+        for m in (100..=1000).step_by(100) {
+            n.update(at(m as f64), 5.0, 10.0);
+        }
+        // Rode on straight past the right turn at 1 km.
+        let k = 1.0 / 111_195.0;
+        let past = |m: f64| ((1000.0 + m) * k, 0.0);
+        let mut said = vec![];
+        for m in [40.0, 55.0, 70.0, 85.0, 100.0, 115.0] {
+            let g = n.update(past(m), 5.0, 10.0);
+            said.extend(g.say.clone());
+        }
+        assert!(n.guide().back && !n.guide().off);
+        assert_eq!(said, ["Putar balik, kamu melewatkan belokan"]);
+        // Too far now: a new route instead.
+        let g = n.update(past(200.0), 5.0, 10.0);
+        assert!(g.off && !g.back);
+        // Back on the route clears both.
+        let g = n.update(at(1010.0), 5.0, 10.0);
+        assert!(!g.off && !g.back);
+    }
+
+    #[test]
+    fn far_from_the_route_at_the_start_is_not_a_missed_turn() {
+        let mut n = Navigator::new(trip()).unwrap();
+        let away = (0.0, 0.001);
+        for _ in 0..5 {
+            n.update(away, 5.0, 10.0);
+        }
+        assert!(n.guide().off && !n.guide().back);
+    }
+
+    #[test]
+    fn a_closed_road_ahead_blocks_the_route() {
+        let mut n = Navigator::new(trip()).unwrap();
+        n.update(at(500.0), 5.0, 10.0);
+        assert!(n.blocked(&[at(1500.0)], 5000.0));
+        assert!(!n.blocked(&[at(1500.0)], 500.0));
+        // Behind the rider, or beside the road.
+        assert!(!n.blocked(&[at(200.0)], 5000.0));
+        assert!(!n.blocked(&[(at(800.0).0, 0.001)], 5000.0));
     }
 
     #[test]

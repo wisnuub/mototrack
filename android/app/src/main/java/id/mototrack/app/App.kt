@@ -27,6 +27,7 @@ class App : Application(), CoreHost {
         const val ONGOING = "ongoing"
         const val CHAT = "chat"
         const val SOS = "sos"
+        const val RIDERS = "riders"
     }
 
     val main = Handler(Looper.getMainLooper())
@@ -48,6 +49,7 @@ class App : Application(), CoreHost {
         notes.createNotificationChannel(NotificationChannel(ONGOING, "Ride dan intercom", NotificationManager.IMPORTANCE_LOW))
         notes.createNotificationChannel(NotificationChannel(CHAT, "Obrolan grup", NotificationManager.IMPORTANCE_DEFAULT))
         notes.createNotificationChannel(NotificationChannel(SOS, "SOS", NotificationManager.IMPORTANCE_HIGH))
+        notes.createNotificationChannel(NotificationChannel(RIDERS, "Status rider", NotificationManager.IMPORTANCE_LOW))
         audio = Audio(this)
         Core.start(this, filesDir.path, BuildConfig.SERVER, BuildConfig.VERSION_NAME)
         state = JSONObject(Core.state())
@@ -58,7 +60,7 @@ class App : Application(), CoreHost {
 
     val located get() = state.optBoolean("sharing") || !state.isNull("ride") || !state.isNull("nav")
     private val gpsOn get() = getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.GPS_PROVIDER)
-    private val unrestricted get() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+    val unrestricted get() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
 
     enum class Problem(val text: String) {
         LOCATION("Izin lokasi belum diberikan"),
@@ -69,7 +71,8 @@ class App : Application(), CoreHost {
     fun problem() = when {
         located && !has(ACCESS_FINE_LOCATION) -> Problem.LOCATION
         located && !gpsOn -> Problem.GPS
-        (!state.isNull("ride") || !state.isNull("nav")) && !unrestricted -> Problem.BATTERY
+        // Sharing too: a killed app vanishes from the group map.
+        located && !unrestricted -> Problem.BATTERY
         else -> null
     }
 
@@ -110,6 +113,10 @@ class App : Application(), CoreHost {
                 "chat" -> if (ui == null) note(CHAT, e.getString("group"), e.getString("name"), e.getString("body"))
                 "sos" -> if (ui == null) note(SOS, e.getString("user"), "SOS: ${e.getString("name")} butuh bantuan", "Buka peta untuk melihat posisinya")
                 "sos_end" -> notes.cancel(e.getString("user"), 2)
+                // Arrivals ring like chat; lost and back stay silent.
+                "rider" -> if (ui == null) note(
+                    if (e.getBoolean("quiet")) RIDERS else CHAT, e.getString("user"), e.getString("title"), e.getString("text"),
+                )
             }
         }
     }

@@ -57,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let app = state(db, Policy::google(certs)).await?;
     tokio::spawn(watch_revocations(app.clone()));
+    tokio::spawn(moto_server::meetups::watch_riders(app.clone()));
 
     let addr = var("LISTEN", "127.0.0.1:4000");
     let web = PathBuf::from(var("WEB_DIR", "dist"));

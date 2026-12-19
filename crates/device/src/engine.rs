@@ -8,7 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use moto_shared::{
     api::*,
     geo::valid_latlng,
-    route::{Navigator, Route, RouteQuery, Trip},
+    route::{Navigator, Route, RouteQuery, Trip, decode, distance_to_line},
     trust::Sample,
     ws::*,
 };
@@ -56,7 +56,22 @@ struct Inner {
     out: Option<mpsc::Sender<Message>>,
     /// Fields only Kotlin knows: problem, outputs, output.
     host: serde_json::Map<String, serde_json::Value>,
+    /// Routes of today's group rides: riding along one starts a ride.
+    auto: Vec<Vec<(f64, f64)>>,
+    /// Fixes in a row moving along one of them.
+    on_plan: u8,
+    /// A ride stopped by hand: no automatic start for a while.
+    auto_off: Option<Instant>,
 }
+
+/// Moving along a planned route, fixes in a row (ten seconds apart while only
+/// sharing), before a ride starts by itself.
+const AUTO_FIXES: u8 = 3;
+/// Close enough to the planned route, metres.
+const AUTO_NEAR_M: f64 = 40.0;
+/// Faster than walking or pushing the bike, m/s.
+const AUTO_SPEED: f32 = 4.0;
+const AUTO_PAUSE: Duration = Duration::from_secs(2 * 3600);
 
 struct Nav {
     guide: Navigator,
@@ -65,6 +80,10 @@ struct Nav {
     muted: bool,
     /// When a new route was last asked for.
     asked: Option<Instant>,
+    /// When the road ahead was last checked for closures.
+    checked: Option<Instant>,
+    /// Closures already routed around.
+    dodged: Vec<(f64, f64)>,
 }
 
 struct Room {
@@ -318,14 +337,57 @@ impl Core {
             }
             s.here = Some(live);
             self.steer(&mut s, &f);
-            s.ride
+            let go = Self::along_plan(&mut s, &f);
+            let full = s
+                .ride
                 .as_mut()
-                .is_some_and(|r| r.push(f, now(), |m| self.host.sign(m)))
+                .is_some_and(|r| r.push(f, now(), |m| self.host.sign(m)));
+            (full, go)
         };
+        let (full, go) = full;
         if full {
             self.work.notify_one();
         }
+        if go {
+            self.start_ride();
+            let text = "Riding dimulai otomatis, kamu sudah di rute rencana";
+            self.toast(text);
+            self.host.event(&Event::Speak { text: text.into() });
+        }
         self.changed();
+    }
+
+    /// Whether this fix completes a run of fixes moving along a planned route.
+    fn along_plan(s: &mut Inner, f: &Sample) -> bool {
+        let paused = s.auto_off.is_some_and(|t| t.elapsed() < AUTO_PAUSE);
+        if s.ride.is_some() || s.starting || s.saved.token.is_none() || s.auto.is_empty() || paused
+        {
+            s.on_plan = 0;
+            return false;
+        }
+        let on = f.spd >= AUTO_SPEED
+            && f.acc <= 30.0
+            && s.auto
+                .iter()
+                .any(|l| distance_to_line((f.lat, f.lng), l) <= AUTO_NEAR_M);
+        s.on_plan = if on { s.on_plan.saturating_add(1) } else { 0 };
+        if s.on_plan >= AUTO_FIXES {
+            s.on_plan = 0;
+            return true;
+        }
+        false
+    }
+
+    /// Routes of today's group rides, as a JSON list of encoded lines.
+    pub fn autostart(&self, json: &str) {
+        let lines: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+        let mut s = self.lock();
+        s.auto = lines
+            .iter()
+            .map(|l| decode(l))
+            .filter(|l| l.len() >= 2)
+            .collect();
+        s.on_plan = 0;
     }
 
     // ---- Navigation ----
@@ -346,6 +408,8 @@ impl Core {
                         id: self.ticks.fetch_add(1, Relaxed) + 1,
                         muted,
                         asked: None,
+                        checked: None,
+                        dodged: vec![],
                     });
                 }
                 None => {
@@ -382,29 +446,45 @@ impl Core {
     }
 
     fn steer(self: &Arc<Self>, s: &mut Inner, f: &Sample) {
-        let token = s.saved.token.clone();
+        let token = s.saved.token.clone().unwrap_or_default();
         let Some(n) = &mut s.nav else { return };
         n.guide.update((f.lat, f.lng), f.acc as f64, f.spd as f64);
         self.speak(&n.guide, n.muted);
-        let g = n.guide.guide();
         // Off the route: ask for a new one, but not again and again.
-        if !g.off
-            || n.asked
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(20))
-        {
+        if n.guide.guide().off {
+            if n.asked
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(20))
+            {
+                n.asked = Some(Instant::now());
+                self.reroute(n, token, (f.lat, f.lng), None);
+            }
             return;
         }
-        n.asked = Some(Instant::now());
-        let stops: Vec<Place> = n.guide.trip().stops[g.passed..].to_vec();
-        let points = std::iter::once((f.lat, f.lng))
+        if n.checked
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            n.checked = Some(Instant::now());
+            self.look_ahead(n.id, token, (f.lat, f.lng));
+        }
+    }
+
+    /// A new live route from here to the stops still ahead. `why` is said
+    /// first; without it the route was left and is only taken while still off.
+    fn reroute(
+        self: &Arc<Self>,
+        n: &Nav,
+        token: String,
+        here: (f64, f64),
+        why: Option<&'static str>,
+    ) {
+        let stops: Vec<Place> = n.guide.trip().stops[n.guide.guide().passed..].to_vec();
+        let points = std::iter::once(here)
             .chain(stops.iter().map(|p| (p.lat, p.lng)))
             .collect();
         let (me, id) = (self.clone(), n.id);
         self.rt.spawn_blocking(move || {
-            let Ok(route) =
-                me.api
-                    .post::<Route>("/route", &token.unwrap_or_default(), &RouteQuery { points })
-            else {
+            let q = RouteQuery { points, live: true };
+            let Ok(route) = me.api.post::<Route>("/route", &token, &q) else {
                 return;
             };
             let Some(guide) = Navigator::new(Trip { route, stops }) else {
@@ -413,14 +493,64 @@ impl Core {
             {
                 let mut s = me.lock();
                 // Back on the route or finished in the meantime.
-                let Some(n) = s.nav.as_mut().filter(|n| n.id == id && n.guide.guide().off) else {
+                let Some(n) = s
+                    .nav
+                    .as_mut()
+                    .filter(|n| n.id == id && (why.is_some() || n.guide.guide().off))
+                else {
                     return;
                 };
-                me.speak(&guide, n.muted);
+                match why {
+                    Some(why) if !n.muted => {
+                        let then = guide.guide().say.clone().unwrap_or_default();
+                        me.host.event(&Event::Speak {
+                            text: format!("{why}. {then}"),
+                        });
+                    }
+                    _ => me.speak(&guide, n.muted),
+                }
                 n.guide = guide;
                 n.id = me.ticks.fetch_add(1, Relaxed) + 1;
             }
             me.changed();
+        });
+    }
+
+    /// Looks for roads reported closed, jammed or flooded on the route ahead,
+    /// and goes around them without asking.
+    fn look_ahead(self: &Arc<Self>, id: u32, token: String, here: (f64, f64)) {
+        const BOX: f64 = 0.06;
+        let me = self.clone();
+        self.rt.spawn_blocking(move || {
+            let path = format!(
+                "/road/avoid?s={}&w={}&n={}&e={}",
+                here.0 - BOX,
+                here.1 - BOX,
+                here.0 + BOX,
+                here.1 + BOX
+            );
+            let Ok(spots) = me.api.get::<Vec<(f64, f64)>>(&path, &token) else {
+                return;
+            };
+            let mut s = me.lock();
+            let at = s.here.as_ref().map_or(here, |h| (h.lat, h.lng));
+            let Some(n) = s.nav.as_mut().filter(|n| n.id == id) else {
+                return;
+            };
+            let fresh: Vec<(f64, f64)> = spots
+                .into_iter()
+                .filter(|p| !n.dodged.contains(p))
+                .collect();
+            if !n.guide.blocked(&fresh, 5000.0) {
+                return;
+            }
+            n.dodged.extend(fresh);
+            me.reroute(
+                n,
+                token,
+                at,
+                Some("Ada jalan ditutup atau macet di depan, rute diganti"),
+            );
         });
     }
 
@@ -496,6 +626,7 @@ impl Core {
         let Some(r) = self.lock().ride.take() else {
             return;
         };
+        self.lock().auto_off = Some(Instant::now());
         r.finish(|m| self.host.sign(m));
         {
             let mut s = self.lock();
@@ -778,7 +909,10 @@ impl Core {
             (s.saved.token.clone()?, s.device())
         };
         let mut ready = false;
-        let mut ping = interval(Duration::from_secs(20));
+        // Every 5 s while riding, so the group notices a phone that died;
+        // every 20 s otherwise.
+        let mut ping = interval(Duration::from_secs(5));
+        let mut pinged = Instant::now();
         let mut heard = Instant::now();
         loop {
             tokio::select! {
@@ -819,7 +953,9 @@ impl Core {
                     if heard.elapsed() > Duration::from_secs(50) {
                         return Some(ready);
                     }
-                    if ready {
+                    let riding = self.lock().ride.is_some();
+                    if ready && (riding || pinged.elapsed() >= Duration::from_secs(20)) {
+                        pinged = Instant::now();
                         sink.send(encode(&ClientMsg::Ping)).await.ok()?;
                     }
                 }
@@ -883,6 +1019,36 @@ impl Core {
             ServerMsg::SosEnd { user, .. } => self.host.event(&Event::SosEnd {
                 user: user.to_string(),
             }),
+            ServerMsg::RideLog { entry: e, .. } if Some(e.user) != me => {
+                let (title, text, quiet) = match e.kind {
+                    RideLogKind::Arrived => (
+                        format!("{} sudah sampai di titik kumpul", e.name),
+                        "Buka peta untuk melihat siapa saja yang sudah datang".to_string(),
+                        false,
+                    ),
+                    RideLogKind::Lost => (
+                        format!("{} terdisconnect", e.name),
+                        match e.battery {
+                            Some(b) => format!(
+                                "Baterai terakhir {b}%. Posisi terakhirnya ada di status ride hari ini."
+                            ),
+                            None => "Posisi terakhirnya ada di status ride hari ini.".to_string(),
+                        },
+                        true,
+                    ),
+                    RideLogKind::Back => (
+                        format!("{} tersambung lagi", e.name),
+                        "Sudah muncul lagi di peta".to_string(),
+                        true,
+                    ),
+                };
+                self.host.event(&Event::Rider {
+                    user: e.user.to_string(),
+                    title,
+                    text,
+                    quiet,
+                });
+            }
             ServerMsg::VoiceKicked => {
                 self.voice_leave();
                 self.toast("Intercom pindah ke perangkat lain");

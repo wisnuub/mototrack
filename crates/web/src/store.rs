@@ -12,7 +12,7 @@ use gloo_storage::{LocalStorage, Storage};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use moto_shared::{api::*, route::Trip, ws::*};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 use wasm_bindgen_futures::spawn_local;
 
@@ -47,6 +47,8 @@ pub enum Sheet {
     Rider(Uuid),
     /// A place where riders speed.
     Spot(f64, f64),
+    /// Where the group meets, maybe a spot held on the map.
+    Meetup(Option<Place>),
 }
 
 /// All fields are signals, so the store itself is freely copyable.
@@ -85,6 +87,10 @@ pub struct Store {
     /// Bumped when events changed, so lists and the map fetch again.
     pub event_rev: RwSignal<u32>,
     pub toasts: RwSignal<Vec<(u32, String)>>,
+    /// Riding members whose phone went quiet: shown greyed out.
+    pub quiet: RwSignal<HashSet<Uuid>>,
+    /// The current group's ride log of today, newest first.
+    pub today: RwSignal<Vec<RideLogEntry>>,
     /// Advances every few seconds so "2 mnt lalu" stays right.
     pub now: RwSignal<i64>,
     /// None follows the system.
@@ -122,6 +128,8 @@ impl Store {
             events: RwSignal::new(vec![]),
             event_rev: RwSignal::new(0),
             toasts: RwSignal::new(vec![]),
+            quiet: RwSignal::default(),
+            today: RwSignal::default(),
             now: RwSignal::new(fmt::now()),
             theme: RwSignal::new(LocalStorage::get("moto.theme").ok()),
             out: StoredValue::new(None),
@@ -130,6 +138,7 @@ impl Store {
 
     pub fn boot(self) {
         native::init(self);
+        crate::ride_day::init(self);
         set_interval(
             move || self.now.set(fmt::now()),
             std::time::Duration::from_secs(5),
@@ -444,8 +453,18 @@ impl Store {
 
     fn receive(self, m: ServerMsg) {
         match m {
-            ServerMsg::Pos(p) => self.member(None, p.user, |m| m.last = Some(p.clone())),
-            ServerMsg::Hidden { user } => self.member(None, user, |m| m.last = None),
+            ServerMsg::Pos(p) => {
+                self.calm(p.user);
+                self.member(None, p.user, |m| m.last = Some(p.clone()))
+            }
+            ServerMsg::Hidden { user } => {
+                self.calm(user);
+                self.member(None, user, |m| m.last = None)
+            }
+            ServerMsg::Stale { user } => self.quiet.update(|q| {
+                q.insert(user);
+            }),
+            ServerMsg::RideLog { group, entry } => self.logged(group, entry),
             ServerMsg::Chat(m) => {
                 let reading = self.tab.get_untracked() == Tab::Chat
                     && self.current.get_untracked() == Some(m.group)
@@ -501,6 +520,42 @@ impl Store {
             | ServerMsg::Ready { .. }
             | ServerMsg::AuthFailed
             | ServerMsg::Pong => {}
+        }
+    }
+
+    fn calm(self, user: Uuid) {
+        if self.quiet.with_untracked(|q| q.contains(&user)) {
+            self.quiet.update(|q| {
+                q.remove(&user);
+            });
+        }
+    }
+
+    /// A new entry in a group's ride log: noted, and said once for others.
+    fn logged(self, group: Uuid, e: RideLogEntry) {
+        if self.current.get_untracked() != Some(group) {
+            return;
+        }
+        if self
+            .today
+            .with_untracked(|t| t.iter().any(|x| x.id == e.id))
+        {
+            return;
+        }
+        let mine = self
+            .me
+            .with_untracked(|m| m.as_ref().is_some_and(|m| m.id == e.user));
+        if !mine {
+            self.toast(crate::i18n::log_line(&e));
+        }
+        self.today.update(|t| t.insert(0, e));
+    }
+
+    pub async fn load_today(self, group: Uuid) {
+        if let Ok(t) = api::get::<Vec<RideLogEntry>>(&format!("/groups/{group}/today")).await
+            && self.current.get_untracked() == Some(group)
+        {
+            self.today.set(t);
         }
     }
 

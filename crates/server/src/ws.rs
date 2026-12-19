@@ -1,4 +1,4 @@
-use crate::{App, attest, auth, now_ms, rides};
+use crate::{App, attest, auth, meetups, now_ms, rides};
 use axum::{
     extract::{
         State, WebSocketUpgrade,
@@ -34,6 +34,8 @@ struct Peer {
     user: Uuid,
     name: String,
     trusted: bool,
+    /// The app's background service, not a screen.
+    device: bool,
 }
 
 async fn authenticate(app: &App, ws: &mut WebSocket) -> anyhow::Result<Option<Peer>> {
@@ -74,6 +76,7 @@ async fn authenticate(app: &App, ws: &mut WebSocket) -> anyhow::Result<Option<Pe
         user,
         name,
         trusted,
+        device: kind == ClientKind::Device,
     }))
 }
 
@@ -152,7 +155,15 @@ async fn serve(app: App, mut ws: WebSocket) -> anyhow::Result<()> {
             }
             match serde_json::from_str::<ClientMsg>(&t) {
                 Ok(ClientMsg::Pos(p)) if valid_latlng(p.lat, p.lng) => {
-                    app.hub.update_pos(peer.user, p, peer.trusted, now_ms());
+                    if app.hub.heard(peer.user, now_ms()) {
+                        meetups::back(&app, peer.user);
+                    }
+                    if app
+                        .hub
+                        .update_pos(peer.user, p.clone(), peer.trusted, now_ms())
+                    {
+                        meetups::check(&app, peer.user, &p);
+                    }
                 }
                 Ok(ClientMsg::Hide) => app.hub.hide(peer.user),
                 Ok(ClientMsg::VoiceJoin { group }) => {
@@ -161,6 +172,10 @@ async fn serve(app: App, mut ws: WebSocket) -> anyhow::Result<()> {
                 Ok(ClientMsg::VoiceLeave) => app.hub.voice_leave(id),
                 Ok(ClientMsg::VoiceMute { muted }) => app.hub.voice_mute(id, muted),
                 Ok(ClientMsg::Ping) => {
+                    // A riding phone in a tunnel has no fix but still pings.
+                    if peer.device && app.hub.heard(peer.user, now_ms()) {
+                        meetups::back(&app, peer.user);
+                    }
                     if let Some(tx) = pong.upgrade() {
                         let _ = tx.try_send(encode(&ServerMsg::Pong));
                     }

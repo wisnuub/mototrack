@@ -126,7 +126,9 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
                 heading: p.heading,
                 speed: p.speed_kmh,
                 me: m.is_none_or(|m| m.id == me),
-                stale: now - at > STALE_MS,
+                // Or the server heard nothing from that phone for a while.
+                stale: now - at > STALE_MS
+                    || m.is_some_and(|m| st.quiet.with(|q| q.contains(&m.id))),
                 sos: m.is_some_and(|m| m.sos),
             }
         };
@@ -193,7 +195,7 @@ pub fn init_map(st: Store, following: RwSignal<String>) {
                 // What happens this week; the community page lists the rest.
                 .filter(|e| !alone && e.spec.starts_at - now < 7 * 86_400_000)
                 .map(|e| {
-                    let (icon, _, kind) = community::kind_info(e.spec.kind);
+                    let (icon, _, kind) = community::look(&e.spec);
                     Sticker {
                         id: e.id,
                         kind,
@@ -527,6 +529,8 @@ pub fn MapTab(following: RwSignal<String>) -> impl IntoView {
                         <NavPanel/>
                         <RidePanel/>
                         <Show when=move || !navigating.get()><PlanRow/></Show>
+                        <Show when=move || st.current.get().is_some() && !navigating.get()><crate::ride_day::MeetupCard/></Show>
+                        <Show when=move || st.current.get().is_some()><crate::ride_day::TodayLog/></Show>
                         <Show when=move || st.current.get().is_some() fallback=NoGroup><Members following/></Show>
                     }>
                         <Planner/>

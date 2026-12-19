@@ -133,6 +133,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
     .await?;
     let now = now_ms();
     let titles = crate::titles::by_rider(app).await?;
+    let mut meetups = crate::meetups::load(app, &ids).await?;
     let mut members: HashMap<Uuid, Vec<MemberRow>> = HashMap::new();
     for r in rows {
         members.entry(r.group_id).or_default().push(r);
@@ -169,6 +170,7 @@ async fn load(app: &App, user: Uuid, only: Option<Uuid>) -> Result<Vec<Group>> {
                 _ => None,
             },
             plan: g.plan.and_then(|p| serde_json::from_str(&p).ok()),
+            meetup: meetups.remove(&g.id),
             sharing: g.sharing,
             unread: g.unread,
         })

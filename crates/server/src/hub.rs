@@ -17,6 +17,11 @@ pub type ConnId = u64;
 /// A position older than this is no longer shown.
 const POS_TTL_MS: i64 = 12 * 3600 * 1000;
 pub const ROOM_MAX: usize = 24;
+/// A riding phone that says nothing for this long is shown greyed out...
+pub const STALE_MS: i64 = 8_000;
+/// ...and after this long taken off the map, with a note in the ride log.
+/// Checked every 2 s, so riders hear within 20 s.
+pub const LOST_MS: i64 = 17_000;
 
 struct Conn {
     user: Uuid,
@@ -38,6 +43,11 @@ struct Inner {
     groups: HashMap<Uuid, HashMap<Uuid, bool>>,
     pos: HashMap<Uuid, RiderPos>,
     rooms: HashMap<Uuid, HashMap<Uuid, Talker>>,
+    /// Last time each rider's phone said anything.
+    heard: HashMap<Uuid, i64>,
+    /// Riders shown greyed out, and those taken off the map while riding.
+    stale: HashSet<Uuid>,
+    lost: HashSet<Uuid>,
 }
 
 #[derive(Default)]
@@ -202,6 +212,57 @@ impl Hub {
 
     pub fn hide(&self, user: Uuid) {
         Self::hide_locked(&mut self.lock(), user);
+    }
+
+    /// The phone of `user` said something. True when it had been lost.
+    pub fn heard(&self, user: Uuid, now: i64) -> bool {
+        let mut s = self.lock();
+        s.heard.insert(user, now);
+        s.stale.remove(&user);
+        s.lost.remove(&user)
+    }
+
+    /// Groups that see `user` on their map.
+    pub fn seen_by(&self, user: Uuid) -> Vec<Uuid> {
+        self.lock()
+            .groups
+            .iter()
+            .filter(|(_, m)| m.get(&user) == Some(&true))
+            .map(|(g, _)| *g)
+            .collect()
+    }
+
+    /// Run every few seconds. Riding phones that went quiet are greyed out,
+    /// then taken off the map; returns those just taken off, with their last
+    /// position.
+    pub fn watch(&self, now: i64) -> Vec<RiderPos> {
+        let mut s = self.lock();
+        let quiet: Vec<(Uuid, i64)> = s
+            .pos
+            .values()
+            .filter(|p| p.pos.riding)
+            .map(|p| {
+                (
+                    p.user,
+                    now - s.heard.get(&p.user).copied().unwrap_or(p.at).max(p.at),
+                )
+            })
+            .collect();
+        let mut gone = vec![];
+        for (user, silent) in quiet {
+            if silent >= LOST_MS {
+                s.stale.remove(&user);
+                s.lost.insert(user);
+                gone.extend(s.pos.get(&user).cloned());
+                Self::hide_locked(&mut s, user);
+            } else if silent >= STALE_MS && s.stale.insert(user) {
+                let m = text(&ServerMsg::Stale { user });
+                for u in s.audience(user) {
+                    s.to_user(u, &m);
+                }
+            }
+        }
+        gone
     }
 
     /// Last position of `user` as visible inside `group`.
@@ -397,6 +458,49 @@ mod tests {
         w.hub.update_pos(w.a, at(-6.2), true, 1000);
         w.hub.update_pos(w.a, at(-7.2), true, 2000);
         assert!(!w.hub.last_pos(w.group, w.a, 2000).unwrap().verified);
+    }
+
+    fn riding(lat: f64) -> LivePos {
+        LivePos {
+            riding: true,
+            ..at(lat)
+        }
+    }
+
+    #[test]
+    fn a_quiet_riding_phone_goes_grey_then_off_the_map() {
+        let mut w = world(true);
+        w.hub.update_pos(w.a, riding(-6.2), true, 1000);
+        w.hub.heard(w.a, 1000);
+        recv(&mut w.rb);
+        assert!(w.hub.watch(1000 + STALE_MS - 1).is_empty());
+        assert!(recv(&mut w.rb).is_empty());
+        assert!(w.hub.watch(1000 + STALE_MS).is_empty());
+        assert!(matches!(&recv(&mut w.rb)[..], [Message::Text(t)] if t.contains(r#""t":"stale""#)));
+        // Greyed out once only.
+        w.hub.watch(1000 + STALE_MS + 2000);
+        assert!(recv(&mut w.rb).is_empty());
+        let gone = w.hub.watch(1000 + LOST_MS);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].user, w.a);
+        assert!(
+            matches!(&recv(&mut w.rb)[..], [Message::Text(t)] if t.contains(r#""t":"hidden""#))
+        );
+        assert!(w.hub.last_pos(w.group, w.a, 30_000).is_none());
+        assert!(w.hub.watch(60_000).is_empty());
+        // Back again.
+        assert!(w.hub.heard(w.a, 70_000));
+        assert!(!w.hub.heard(w.a, 71_000));
+        assert_eq!(w.hub.seen_by(w.a), vec![w.group]);
+    }
+
+    #[test]
+    fn a_quiet_phone_not_riding_is_left_alone() {
+        let mut w = world(true);
+        w.hub.update_pos(w.a, at(-6.2), true, 1000);
+        recv(&mut w.rb);
+        assert!(w.hub.watch(1000 + LOST_MS * 10).is_empty());
+        assert!(recv(&mut w.rb).is_empty());
     }
 
     #[test]

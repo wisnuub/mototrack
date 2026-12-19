@@ -164,6 +164,16 @@ pub enum ServerMsg {
     GroupChanged {
         group: Uuid,
     },
+    /// A riding member went quiet: shown greyed out until heard from again.
+    Stale {
+        user: Uuid,
+    },
+    /// Something for the group's ride log of today. A lost rider is also
+    /// taken off the map with `Hidden`.
+    RideLog {
+        group: Uuid,
+        entry: crate::api::RideLogEntry,
+    },
     Pong,
 }
 

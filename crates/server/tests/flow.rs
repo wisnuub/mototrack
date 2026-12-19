@@ -211,6 +211,9 @@ impl Api {
     }
 }
 
+/// How many spots the last route request asked to go around.
+static EXCLUDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Straight lines instead of roads, and no roads at all south of 8 degrees.
 async fn fake_maps() -> String {
     use axum::{Json, http::StatusCode as S, routing::post};
@@ -219,6 +222,11 @@ async fn fake_maps() -> String {
         let at = |v: &Value| (v["lat"].as_f64().unwrap(), v["lon"].as_f64().unwrap());
         let p: Vec<_> = q["locations"].as_array().unwrap().iter().map(at).collect();
         assert_eq!(q["costing_options"]["motorcycle"]["exclude_tolls"], true);
+        // Other tests route at the same time, without spots to avoid.
+        EXCLUDED.fetch_max(
+            q["exclude_locations"].as_array().map_or(0, Vec::len),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         if p.iter().any(|p| p.0 < -8.0) {
             return (S::BAD_REQUEST, Json(json!({"error_code": 171})));
         }
@@ -251,6 +259,7 @@ async fn setup(schema: &str) -> Option<Api> {
     let (phone, policy) = Phone::new();
     let mut state = state(db, policy).await.unwrap();
     std::sync::Arc::get_mut(&mut state).unwrap().maps.url = fake_maps().await;
+    tokio::spawn(moto_server::meetups::watch_riders(state.clone()));
     Some(Api {
         app: router(state.clone(), Path::new(".")),
         state,
@@ -1064,6 +1073,7 @@ async fn events_for_groups_and_everyone() {
         group,
         price: None,
         booking: None,
+        tag: None,
     };
     let near = "/events?s=-7&w=106&n=-6&e=107";
     let list = |t: String| {
@@ -1328,6 +1338,7 @@ async fn routes_and_plans() {
     };
     let q = |points: &[(f64, f64)]| RouteQuery {
         points: points.to_vec(),
+        live: false,
     };
     let r: Route = api
         .call(
@@ -1481,4 +1492,187 @@ async fn heat_needs_three_riders() {
             .await,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn meetup_answers_arrival_and_live_routes() {
+    let Some(api) = setup("moto_test_meetup").await else {
+        return;
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let app = api.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (a, b) = (api.user("Andi").await, api.user("Budi").await);
+    let g: Group = api
+        .call(
+            "POST",
+            "/groups",
+            &a.token,
+            NewGroup {
+                name: "Sunmori".into(),
+            },
+        )
+        .await;
+    let _: Group = api
+        .call(
+            "POST",
+            "/groups/join",
+            &b.token,
+            JoinGroup {
+                code: g.code.clone(),
+            },
+        )
+        .await;
+    let now = moto_server::now_ms();
+    let spot = Place {
+        name: "Indomaret Gadog".into(),
+        lat: -6.65,
+        lng: 106.86,
+    };
+    let path = format!("/groups/{}/meetup", g.id);
+    // Too far ahead, then fine.
+    let far = MeetupSpec {
+        place: spot.clone(),
+        at: now + 90 * 24 * 3_600_000,
+    };
+    assert_eq!(
+        api.status("PUT", &path, &a.token, far).await,
+        StatusCode::BAD_REQUEST
+    );
+    let spec = MeetupSpec {
+        place: spot.clone(),
+        at: now + 1_800_000,
+    };
+    assert_eq!(
+        api.status("PUT", &path, &a.token, spec.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    let answer = format!("{path}/answer");
+    let maybe = AnswerBody {
+        answer: Answer::Maybe,
+    };
+    assert_eq!(
+        api.status("PUT", &answer, &b.token, maybe).await,
+        StatusCode::NO_CONTENT
+    );
+    let g: Group = api
+        .call("GET", &format!("/groups/{}", g.id), &b.token, ())
+        .await;
+    let m = g.meetup.clone().unwrap();
+    assert_eq!(m.spec, spec);
+    let said = |u: uuid::Uuid| {
+        m.answers
+            .iter()
+            .find(|x| x.user == u)
+            .and_then(|x| x.answer)
+    };
+    // Whoever sets the meeting point comes.
+    assert_eq!(said(a.user.id), Some(Answer::Yes));
+    assert_eq!(said(b.user.id), Some(Answer::Maybe));
+    // Outsiders cannot answer.
+    let c = api.user("Cici").await;
+    let no = AnswerBody { answer: Answer::No };
+    assert_eq!(
+        api.status("PUT", &answer, &c.token, no).await,
+        StatusCode::NOT_FOUND
+    );
+
+    // Andi rides up to the meeting point: the group hears about it, once.
+    let mut wa = open(&addr, &a.token, None).await;
+    let mut wb = open(&addr, &b.token, None).await;
+    for w in [&mut wa, &mut wb] {
+        until(w, |m| matches!(m, ServerMsg::Ready { .. })).await;
+    }
+    let at = |lat: f64| {
+        ClientMsg::Pos(LivePos {
+            lat,
+            lng: 106.86,
+            accuracy: 8.0,
+            battery: Some(40),
+            ..Default::default()
+        })
+    };
+    say(&mut wa, at(-6.66)).await;
+    say(&mut wa, at(-6.6503)).await;
+    let ServerMsg::RideLog { entry, .. } =
+        until(&mut wb, |m| matches!(m, ServerMsg::RideLog { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!((entry.user, entry.kind), (a.user.id, RideLogKind::Arrived));
+    let ServerMsg::Chat(c) = until(
+        &mut wb,
+        |m| matches!(m, ServerMsg::Chat(c) if c.body.contains("titik kumpul")),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(c.body, "sudah sampai di titik kumpul");
+    say(&mut wa, at(-6.6502)).await;
+    let today: Vec<RideLogEntry> = api
+        .call("GET", &format!("/groups/{}/today", g.id), &b.token, ())
+        .await;
+    assert_eq!(today.len(), 1);
+    assert_eq!(today[0].name, "Andi");
+    let g2: Group = api
+        .call("GET", &format!("/groups/{}", g.id), &b.token, ())
+        .await;
+    let arrived = g2
+        .meetup
+        .unwrap()
+        .answers
+        .into_iter()
+        .find(|x| x.user == a.user.id)
+        .unwrap();
+    assert!(arrived.arrived.is_some());
+
+    // A new meeting point starts over.
+    assert_eq!(
+        api.status("PUT", &path, &b.token, spec).await,
+        StatusCode::NO_CONTENT
+    );
+    let g3: Group = api
+        .call("GET", &format!("/groups/{}", g.id), &a.token, ())
+        .await;
+    assert_eq!(g3.meetup.unwrap().answers.len(), 1);
+    assert_eq!(
+        api.status("DELETE", &path, &a.token, ()).await,
+        StatusCode::NO_CONTENT
+    );
+    let g4: Group = api
+        .call("GET", &format!("/groups/{}", g.id), &a.token, ())
+        .await;
+    assert!(g4.meetup.is_none());
+
+    // A closed road: live routes go around it, planned ones do not.
+    let closed = EventSpec {
+        kind: EventKind::Info,
+        title: "Jalan ditutup".into(),
+        note: None,
+        place: Place {
+            name: "Ciawi".into(),
+            lat: -6.66,
+            lng: 106.85,
+        },
+        starts_at: now - 60_000,
+        ends_at: now + 3_600_000,
+        group: None,
+        price: None,
+        booking: None,
+        tag: Some(InfoTag::Tutup),
+    };
+    let e: Event = api.call("POST", "/events", &a.token, closed).await;
+    assert_eq!(e.spec.tag, Some(InfoTag::Tutup));
+    let spots: Vec<(f64, f64)> = api
+        .call("GET", "/road/avoid?s=-7&w=106&n=-6&e=107", &b.token, ())
+        .await;
+    assert_eq!(spots, vec![(-6.66, 106.85)]);
+    let q = |live| moto_shared::route::RouteQuery {
+        points: vec![(-6.6, 106.8), (-6.7, 106.9)],
+        live,
+    };
+    let _: moto_shared::route::Route = api.call("POST", "/route", &b.token, q(true)).await;
+    assert_eq!(EXCLUDED.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

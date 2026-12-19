@@ -18,7 +18,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use moto_shared::{
-    api::{Badge, Event, EventKind, EventSpec, Going, Place},
+    api::{Badge, Event, EventKind, EventSpec, Going, InfoTag, Place},
     geo::valid_latlng,
 };
 use serde::Deserialize;
@@ -56,6 +56,7 @@ struct Row {
     ends_at: DateTime<Utc>,
     price: Option<i64>,
     booking: Option<String>,
+    tag: Option<String>,
     poster: Option<Uuid>,
     by_badge: Option<String>,
     group_id: Option<Uuid>,
@@ -98,6 +99,7 @@ impl From<Row> for Event {
                 group: r.group_id,
                 price: r.price,
                 booking: r.booking,
+                tag: InfoTag::parse(r.tag.as_deref()),
             },
             group_name: r.group_name,
             by: r.user_id,
@@ -119,7 +121,7 @@ async fn load(app: &App, me: Uuid, only: Option<Uuid>, area: Option<&Area>) -> R
     let a = area.map_or([0.0; 4], |a| [a.s, a.n, a.w, a.e]);
     let rows: Vec<Row> = sqlx::query_as(
         "select e.id, e.kind, e.title, e.note, e.place_name, e.lat, e.lng, e.starts_at, e.ends_at,
-                e.price, e.booking, ps.id as poster, u.badge as by_badge,
+                e.price, e.booking, e.tag, ps.id as poster, u.badge as by_badge,
                 e.group_id, g.name as group_name, e.user_id, u.name as by_name, av.id as by_avatar,
                 (select count(*) from event_going x where x.event_id = e.id) as going,
                 exists(select 1 from event_going x where x.event_id = e.id and x.user_id = $1) as me_going,
@@ -147,6 +149,26 @@ async fn load(app: &App, me: Uuid, only: Option<Uuid>, area: Option<&Area>) -> R
     .fetch_all(&app.db)
     .await?;
     Ok(rows.into_iter().map(Event::from).collect())
+}
+
+/// Roads reported closed, jammed or flooded right now, inside a box. Live
+/// routes go around them. Taken-down reports do not count.
+pub async fn avoid_spots(app: &App, s: f64, w: f64, n: f64, e: f64) -> Result<Vec<(f64, f64)>> {
+    Ok(sqlx::query_as(
+        "select e.lat, e.lng from events e join users u on u.id = e.user_id
+         where e.kind = 'info' and e.tag in ('macet', 'tutup', 'banjir')
+           and e.starts_at <= now() and e.ends_at > now()
+           and e.lat between $1 and $3 and e.lng between $2 and $4
+           and (u.badge is not null or (select count(*) from event_reports r where r.event_id = e.id) < $5)
+         limit 50",
+    )
+    .bind(s)
+    .bind(w)
+    .bind(n)
+    .bind(e)
+    .bind(REPORTS)
+    .fetch_all(&app.db)
+    .await?)
 }
 
 async fn load_one(app: &App, me: Uuid, id: Uuid) -> Result<Event> {
@@ -250,6 +272,7 @@ async fn create(
     if b.kind == EventKind::Info && (b.price.is_some() || booking.is_some()) {
         return Err(bad("Info jalan tidak punya biaya atau reservasi"));
     }
+    let tag = b.tag.filter(|_| b.kind == EventKind::Info);
     if !valid_latlng(b.place.lat, b.place.lng) {
         return Err(bad("Lokasi tidak valid"));
     }
@@ -292,8 +315,8 @@ async fn create(
         }
     }
     let id: Uuid = sqlx::query_scalar(
-        "insert into events (user_id, group_id, kind, title, note, place_name, lat, lng, starts_at, ends_at, price, booking)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id",
+        "insert into events (user_id, group_id, kind, title, note, place_name, lat, lng, starts_at, ends_at, price, booking, tag)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id",
     )
     .bind(me)
     .bind(b.group)
@@ -307,6 +330,7 @@ async fn create(
     .bind(time(b.ends_at)?)
     .bind(b.price)
     .bind(booking)
+    .bind(tag.map(InfoTag::as_str))
     .fetch_one(&app.db)
     .await?;
     // Whoever makes a ride or meetup goes. Road news collects thanks from others.

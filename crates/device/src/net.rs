@@ -55,6 +55,31 @@ impl Api {
         })
     }
 
+    pub fn get<T: DeserializeOwned>(&self, path: &str, token: &str) -> Result<T, Fail> {
+        let offline = |_| Fail {
+            status: 0,
+            text: "Tidak ada koneksi internet".into(),
+        };
+        let mut res = self
+            .agent
+            .get(format!("{}/api{path}", self.base))
+            .header("authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(offline)?;
+        let status = res.status().as_u16();
+        let body = res.body_mut().read_to_vec().map_err(offline)?;
+        if !(200..300).contains(&status) {
+            return Err(Fail {
+                status,
+                text: String::from_utf8_lossy(&body).into(),
+            });
+        }
+        serde_json::from_slice(&body).map_err(|e| Fail {
+            status: 0,
+            text: e.to_string(),
+        })
+    }
+
     pub fn send(
         &self,
         path: &str,

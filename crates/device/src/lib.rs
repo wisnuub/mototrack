@@ -49,6 +49,14 @@ pub enum Event {
     SosEnd {
         user: String,
     },
+    /// Today's ride: someone arrived at the meeting point, or their phone
+    /// went quiet or came back. Quiet ones make no sound.
+    Rider {
+        user: String,
+        title: String,
+        text: String,
+        quiet: bool,
+    },
 }
 
 fn b64(b: &[u8]) -> String {

@@ -149,7 +149,14 @@ async fn compute(st: Store, key: Key, error: RwSignal<Option<String>>) {
         return;
     };
     let points = std::iter::once(start).chain(key.1.clone()).collect();
-    let r: api::Res<Route> = api::post("/route", &RouteQuery { points }).await;
+    let r: api::Res<Route> = api::post(
+        "/route",
+        &RouteQuery {
+            points,
+            live: false,
+        },
+    )
+    .await;
     if !current() {
         return;
     }
@@ -481,7 +488,14 @@ async fn trip_from_here(st: Store, d: Draft, route: Route) -> Result<Trip, Strin
         return Ok(Trip { route, stops });
     }
     let points = std::iter::once(me).chain(stops.iter().map(spot)).collect();
-    let route: api::Res<Route> = api::post("/route", &RouteQuery { points }).await;
+    let route: api::Res<Route> = api::post(
+        "/route",
+        &RouteQuery {
+            points,
+            live: false,
+        },
+    )
+    .await;
     route.map(|route| Trip { route, stops }).map_err(|e| e.text)
 }
 
@@ -638,6 +652,7 @@ pub fn PointMenu(lat: f64, lng: f64) -> impl IntoView {
         <button class="btn primary big" on:click=move |_| open(st, Some(place()))><Icon name="route"/>"Rute ke sini"</button>
         <Show when=move || st.current.get().is_some()>
             <button class="btn big" on:click=move |_| set_goal(st, Some(place()))><Icon name="flag"/>"Jadikan tujuan grup"</button>
+            <button class="btn big" on:click=move |_| st.sheet.set(Some(Sheet::Meetup(Some(place()))))><Icon name="map-pin"/>{crate::i18n::t("Jadikan titik kumpul", "Make it the meeting point")}</button>
         </Show>
         <div class="row-buttons">
             <button class="btn big" on:click=move |_| st.sheet.set(Some(Sheet::NewEvent(Some(place()), false)))><Icon name="calendar"/>"Buat acara"</button>

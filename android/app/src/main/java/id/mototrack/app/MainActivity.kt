@@ -149,7 +149,20 @@ class MainActivity : Activity() {
     }
 
     private fun located(then: () -> Unit) = ask(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION) { ok ->
-        if (ok) then() else app.toast("Izinkan lokasi akurat supaya grupmu bisa melihat posisimu")
+        if (ok) {
+            then()
+            unrestricted()
+        } else app.toast("Izinkan lokasi akurat supaya grupmu bisa melihat posisimu")
+    }
+
+    private var askedBattery = false
+
+    /** Once per launch: battery saving must not stop a ride or the shared position. */
+    @SuppressLint("BatteryLife")
+    private fun unrestricted() {
+        if (askedBattery || app.unrestricted) return
+        askedBattery = true
+        open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
     }
 
     private fun open(i: Intent) {
@@ -226,6 +239,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun navigate(trip: String) {
             if (trip.isEmpty()) Core.navigate("") else runOnUiThread { located { Core.navigate(trip) } }
         }
+        @JavascriptInterface fun autostart(lines: String) = Core.autostart(lines)
         @JavascriptInterface fun navMute(muted: Boolean) = Core.navMute(muted)
         @JavascriptInterface fun navTrip(): String = Core.navTrip()
         @JavascriptInterface fun voiceJoin(group: String) = runOnUiThread {

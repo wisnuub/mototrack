@@ -6,6 +6,8 @@
   let destMarker, trackData = null, routeData = null, heatData = null, stopMarkers = [], driving = false, lock = null, aim = null;
   let onPick = () => {}, onFollow = () => {}, onMove = () => {}, onEvent = () => {}, onSpot = () => {};
   const riders = new Map(), events = new Map();
+  // Compass: which way the phone points, for when GPS has no heading yet.
+  let compass = null, compassAt = 0;
   let spotMarkers = [];
 
   const el = (tag, cls, text) => {
@@ -161,6 +163,26 @@
   // While navigating the rider sits low on the screen: the road ahead counts.
   const ahead = () => ({ left: 0, right: 0, top: Math.round(innerHeight * 0.42), bottom: 0 });
 
+  // Standing or slow, GPS has no direction: turn the map with the phone.
+  // Moving, the direction of travel wins (see riders()).
+  function turned(e) {
+    let h = e.webkitCompassHeading;
+    if (h == null && e.alpha != null && (e.absolute || e.type === 'deviceorientationabsolute')) h = 360 - e.alpha;
+    if (h == null || Number.isNaN(h)) return;
+    h = (h + (screen.orientation?.angle || 0) + 360) % 360;
+    // Smooth the jitter of the magnetometer.
+    if (compass == null) compass = h;
+    else compass = (compass + (((h - compass + 540) % 360) - 180) * 0.3 + 360) % 360;
+    if (!map || !driving || !follow) return;
+    const r = riders.get(follow);
+    if (!r || r.moving || !r.root.classList.contains('is-me')) return;
+    const now = performance.now();
+    const off = Math.abs(((compass - map.getBearing() + 540) % 360) - 180);
+    if (now - compassAt < 250 || off < 4) return;
+    compassAt = now;
+    map.easeTo({ center: r.marker.getLngLat(), bearing: compass, padding: ahead(), pitch: 50, duration: 250, easing: (x) => x });
+  }
+
   window.MotoMap = {
     init(id, dark, picked, followChanged, moved, opened, spotted) {
       onMove = moved;
@@ -302,6 +324,7 @@
         r.root.classList.toggle('is-sos', p.sos);
         r.arrow.style.display = p.heading == null || p.speed < 5 ? 'none' : '';
         r.heading = p.heading || 0;
+        r.moving = p.speed >= 5 && p.heading != null;
         r.arrow.style.transform = `rotate(${r.heading - map.getBearing()}deg)`;
         r.tag.textContent = p.speed >= 5 && !p.stale ? `${p.name} ${Math.round(p.speed)}` : p.name;
         r.root.style.zIndex = p.sos ? 3 : p.me ? 2 : 1;
@@ -311,7 +334,8 @@
           if (aim != null && Math.abs(map.getZoom() - aim) < 0.05) aim = null;
           if (aim != null) view.zoom = aim;
           if (driving && p.me) {
-            if (p.speed >= 5 && p.heading != null) view.bearing = p.heading;
+            if (r.moving) view.bearing = p.heading;
+            else if (compass != null) view.bearing = compass;
             map.easeTo({ ...view, padding: ahead(), pitch: 50 });
           } else map.easeTo({ ...view, padding: padding(), bearing: 0, pitch: 0 });
         }
@@ -337,7 +361,7 @@
       aim = Math.max(map.getZoom(), me ? 16.5 : 15);
       map.easeTo({
         center: r.marker.getLngLat(), zoom: aim, duration: 700,
-        ...(me ? { padding: ahead(), pitch: 50, bearing: r.heading || 0 } : { padding: padding() }),
+        ...(me ? { padding: ahead(), pitch: 50, bearing: r.moving ? r.heading : compass ?? r.heading ?? 0 } : { padding: padding() }),
       });
       return true;
     },
@@ -415,6 +439,10 @@
     // Direction of travel up, tilted, screen stays on.
     async drive(on) {
       driving = on;
+      const kind = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+      removeEventListener(kind, turned);
+      compass = null;
+      if (on) addEventListener(kind, turned);
       if (!on) {
         lock?.release().catch(() => {});
         lock = null;

@@ -23,6 +23,16 @@ pub fn kind_info(k: EventKind) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// Like `kind_info`, but road news shows what it is about.
+pub fn look(e: &EventSpec) -> (&'static str, &'static str, &'static str) {
+    match e.tag {
+        Some(t) if e.kind == EventKind::Info => {
+            (crate::i18n::tag_icon(t), crate::i18n::tag(t), "k-info")
+        }
+        _ => kind_info(e.kind),
+    }
+}
+
 fn span(ms: i64) -> String {
     let m = (ms.max(0) + 59_999) / 60_000;
     match m {
@@ -275,7 +285,7 @@ fn EventList(title: &'static str, list: Signal<Vec<Event>>) -> impl IntoView {
 #[component]
 fn EventRow(e: Event) -> impl IntoView {
     let st = store();
-    let (icon, kind, class) = kind_info(e.spec.kind);
+    let (icon, kind, class) = look(&e.spec);
     let id = e.id;
     let spec = e.spec.clone();
     let line = Memo::new(move |_| when(&spec, st.now.get()));
@@ -383,7 +393,7 @@ pub fn EventSheet(id: Uuid) -> impl IntoView {
     };
     move || {
         ev.get().map(|e| {
-            let (icon, kind, class) = kind_info(e.spec.kind);
+            let (icon, kind, class) = look(&e.spec);
             let info = e.spec.kind == EventKind::Info;
             let spec = e.spec.clone();
             let line = Memo::new(move |_| when(&spec, st.now.get()));
@@ -510,6 +520,9 @@ pub fn NewEventForm(at: Option<Place>, info: bool) -> impl IntoView {
     });
     let title = RwSignal::new(String::new());
     let note = RwSignal::new(String::new());
+    // Road news: what it is about. Closed, jammed and flooded roads send live
+    // routes around them.
+    let tag = RwSignal::new(None::<InfoTag>);
     let place = RwSignal::new(at);
     let query = RwSignal::new(String::new());
     let hits = RwSignal::new(Vec::<places::Hit>::new());
@@ -594,9 +607,15 @@ pub fn NewEventForm(at: Option<Place>, info: bool) -> impl IntoView {
             _ => None,
         };
         let some = |s: RwSignal<String>| Some(s.get_untracked()).filter(|s| !s.trim().is_empty());
+        let tag = tag.get_untracked().filter(|_| info);
+        // The kind alone says enough: "Jalan ditutup".
+        let title = match (title.get_untracked(), tag) {
+            (t, Some(x)) if t.trim().is_empty() => crate::i18n::tag(x).to_string(),
+            (t, _) => t,
+        };
         let b = EventSpec {
             kind: kind.get_untracked(),
-            title: title.get_untracked(),
+            title,
             note: some(note),
             place: p,
             starts_at: starts,
@@ -604,6 +623,7 @@ pub fn NewEventForm(at: Option<Place>, info: bool) -> impl IntoView {
             group: audience.get_untracked(),
             price,
             booking: some(booking),
+            tag,
         };
         busy.set(true);
         spawn_local(async move {
@@ -665,6 +685,22 @@ pub fn NewEventForm(at: Option<Place>, info: bool) -> impl IntoView {
                             </button>
                         }
                     })}
+                </div>
+            })}
+            {info.then(|| view! {
+                <div class="field">
+                    <span>"Jenisnya"</span>
+                    <div class="periods wrap tags">
+                        {InfoTag::ALL.map(|x| view! {
+                            <button type="button" aria-pressed=move || (tag.get() == Some(x)).to_string()
+                                on:click=move |_| tag.update(|t| *t = if *t == Some(x) { None } else { Some(x) })>
+                                <Icon name=crate::i18n::tag_icon(x)/>{crate::i18n::tag(x)}
+                            </button>
+                        })}
+                    </div>
+                    <Show when=move || tag.get().is_some_and(InfoTag::avoid)>
+                        <small>"Rider yang sedang navigasi otomatis diarahkan lewat jalan lain."</small>
+                    </Show>
                 </div>
             })}
             {if info {

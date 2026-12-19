@@ -107,6 +107,9 @@ extern "C" {
     fn nav_mute(this: &Bridge, muted: bool);
     #[wasm_bindgen(method, js_name = navTrip)]
     fn nav_trip(this: &Bridge) -> String;
+    // Missing in apps older than 2.2, hence the catch.
+    #[wasm_bindgen(method, catch)]
+    fn autostart(this: &Bridge, lines: &str) -> Result<(), JsValue>;
 
     #[wasm_bindgen(js_namespace = MotoVoice, js_name = supported)]
     fn web_voice_supported() -> bool;
@@ -206,6 +209,11 @@ pub fn nav_mute(muted: bool) -> bool {
 }
 pub fn nav_trip() -> Option<String> {
     bridge(|b| b.nav_trip())
+}
+/// Routes of today's group rides, as a JSON list of encoded lines. Riding
+/// along one starts a ride on the phone.
+pub fn autostart(lines: &str) {
+    bridge(|b| b.autostart(lines).ok());
 }
 
 // ---- Location ----

@@ -65,6 +65,10 @@ pub fn Sheets() -> impl IntoView {
                 <Modal title="Rawan ngebut" on_close=close><crate::community::SpotSheet lat lng/></Modal>
             }
             .into_any(),
+            Sheet::Meetup(at) => view! {
+                <Modal title=crate::i18n::t("Titik kumpul", "Meeting point") on_close=close><crate::ride_day::MeetupForm at/></Modal>
+            }
+            .into_any(),
             Sheet::Rider(id) => view! {
                 <Modal title="Profil rider" on_close=close><crate::community::RiderSheet id/></Modal>
             }

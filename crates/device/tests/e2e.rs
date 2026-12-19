@@ -370,6 +370,7 @@ fn a_day_out() {
         &a.token,
         RouteQuery {
             points: vec![start, (home.lat, home.lng)],
+            live: false,
         },
     );
     pa.navigate(

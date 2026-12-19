@@ -135,6 +135,10 @@ export!(Java_id_mototrack_app_Core_navigate(env, trip: JString<'l>) {
     let t = string(&mut env, &trip);
     if let Some(c) = CORE.get() { c.navigate(&t) }
 });
+export!(Java_id_mototrack_app_Core_autostart(env, lines: JString<'l>) {
+    let t = string(&mut env, &lines);
+    if let Some(c) = CORE.get() { c.autostart(&t) }
+});
 export!(Java_id_mototrack_app_Core_navMute(env, muted: jboolean) {
     if let Some(c) = CORE.get() { c.nav_mute(muted != 0) }
 });

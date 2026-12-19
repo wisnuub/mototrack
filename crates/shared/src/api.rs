@@ -136,10 +136,116 @@ pub struct Group {
     /// The shared route; its last stop is the destination.
     #[serde(default)]
     pub plan: Option<crate::route::Plan>,
+    /// Where and when the group meets for its next ride.
+    #[serde(default)]
+    pub meetup: Option<Meetup>,
     /// Whether I show my position to this group.
     pub sharing: bool,
     pub unread: i64,
     pub members: Vec<Member>,
+}
+
+/// Answer to "are you coming?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Yes,
+    No,
+    Maybe,
+}
+
+impl Answer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::No => "no",
+            Self::Maybe => "maybe",
+        }
+    }
+    pub fn parse(s: Option<&str>) -> Option<Self> {
+        match s? {
+            "yes" => Some(Self::Yes),
+            "no" => Some(Self::No),
+            "maybe" => Some(Self::Maybe),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeetupSpec {
+    pub place: Place,
+    /// Unix ms.
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Meetup {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub spec: MeetupSpec,
+    pub by: Option<Uuid>,
+    /// Members who answered or arrived; the others have not said.
+    pub answers: Vec<MeetupAnswer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeetupAnswer {
+    pub user: Uuid,
+    pub answer: Option<Answer>,
+    /// Unix ms, noticed from the live position.
+    #[serde(default)]
+    pub arrived: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnswerBody {
+    pub answer: Answer,
+}
+
+/// What happened to a rider today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RideLogKind {
+    /// Reached the meeting point.
+    Arrived,
+    /// The phone went quiet in the middle of a ride.
+    Lost,
+    /// Heard from again.
+    Back,
+}
+
+impl RideLogKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Arrived => "arrived",
+            Self::Lost => "lost",
+            Self::Back => "back",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "arrived" => Self::Arrived,
+            "lost" => Self::Lost,
+            _ => Self::Back,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RideLogEntry {
+    pub id: i64,
+    pub user: Uuid,
+    pub name: String,
+    pub kind: RideLogKind,
+    /// Last battery level and position, for a lost rider.
+    #[serde(default)]
+    pub battery: Option<u8>,
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lng: Option<f64>,
+    pub at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,6 +416,46 @@ pub enum EventKind {
     Info,
 }
 
+/// What a piece of road news is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InfoTag {
+    Razia,
+    Macet,
+    Tutup,
+    Banjir,
+    Kecelakaan,
+    Rusak,
+}
+
+impl InfoTag {
+    pub const ALL: [InfoTag; 6] = [
+        Self::Razia,
+        Self::Macet,
+        Self::Tutup,
+        Self::Banjir,
+        Self::Kecelakaan,
+        Self::Rusak,
+    ];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Razia => "razia",
+            Self::Macet => "macet",
+            Self::Tutup => "tutup",
+            Self::Banjir => "banjir",
+            Self::Kecelakaan => "kecelakaan",
+            Self::Rusak => "rusak",
+        }
+    }
+    pub fn parse(s: Option<&str>) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| Some(t.as_str()) == s)
+    }
+    /// Live routes go around these.
+    pub fn avoid(self) -> bool {
+        matches!(self, Self::Macet | Self::Tutup | Self::Banjir)
+    }
+}
+
 impl EventKind {
     /// Longest an event of this kind may last, hours. Official accounts run
     /// expos and launches over two weeks.
@@ -341,6 +487,9 @@ pub struct EventSpec {
     /// Where to book: an https link or a WhatsApp number. Official accounts only.
     #[serde(default)]
     pub booking: Option<String>,
+    /// Road news only: what it is about.
+    #[serde(default)]
+    pub tag: Option<InfoTag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

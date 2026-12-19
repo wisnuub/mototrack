@@ -34,6 +34,20 @@ pub fn router() -> Router<App> {
         .route("/plans", get(plans).post(save))
         .route("/plans/{id}", delete(remove))
         .route("/heat", get(heat))
+        .route("/road/avoid", get(avoid))
+}
+
+/// Spots a guided rider checks the route ahead against; one on the way means
+/// asking for a live route, which goes around it.
+async fn avoid(
+    State(app): State<App>,
+    User(_): User,
+    Query(a): Query<Area>,
+) -> Result<Json<Vec<(f64, f64)>>> {
+    a.check(3.0)?;
+    Ok(Json(
+        crate::events::avoid_spots(&app, a.s, a.w, a.n, a.e).await?,
+    ))
 }
 
 /// Talks to a Valhalla server.
@@ -157,9 +171,10 @@ fn convert(a: Answer) -> Route {
     r
 }
 
-fn fetch(url: &str, points: &[(f64, f64)]) -> Result<Route> {
+fn fetch(url: &str, points: &[(f64, f64)], avoid: &[(f64, f64)]) -> Result<Route> {
     let body = json!({
         "locations": points.iter().map(|p| json!({"lat": p.0, "lon": p.1})).collect::<Vec<_>>(),
+        "exclude_locations": avoid.iter().map(|p| json!({"lat": p.0, "lon": p.1})).collect::<Vec<_>>(),
         "costing": "motorcycle",
         // Motorcycles are banned from toll roads in Indonesia.
         "costing_options": {"motorcycle": {"exclude_tolls": true, "use_tolls": 0, "use_highways": 0.1}},
@@ -206,15 +221,43 @@ fn busy() -> Error {
     )
 }
 
-async fn find(app: &App, user: Uuid, points: Vec<(f64, f64)>) -> Result<Route> {
+/// Reported closed, jammed or flooded roads near a route that is ridden now.
+async fn avoid_near(app: &App, points: &[(f64, f64)]) -> Result<Vec<(f64, f64)>> {
+    const PAD: f64 = 0.05;
+    let fold = |f: fn(f64, f64) -> f64, pick: fn(&(f64, f64)) -> f64, start: f64| {
+        points.iter().map(pick).fold(start, f)
+    };
+    let (s, n) = (
+        fold(f64::min, |p| p.0, 90.0),
+        fold(f64::max, |p| p.0, -90.0),
+    );
+    let (w, e) = (
+        fold(f64::min, |p| p.1, 180.0),
+        fold(f64::max, |p| p.1, -180.0),
+    );
+    if n - s > 3.0 || e - w > 3.0 {
+        return Ok(vec![]);
+    }
+    crate::events::avoid_spots(app, s - PAD, w - PAD, n + PAD, e + PAD).await
+}
+
+async fn find(app: &App, user: Uuid, q: RouteQuery) -> Result<Route> {
+    let points = q.points;
     if !(2..=MAX_STOPS).contains(&points.len()) {
         return Err(bad(format!("Rute butuh 2 sampai {MAX_STOPS} titik")));
     }
     if !points.iter().all(|p| valid_latlng(p.0, p.1)) {
         return Err(bad("Lokasi tidak valid"));
     }
+    let avoid = if q.live {
+        avoid_near(app, &points).await?
+    } else {
+        vec![]
+    };
     let key = points
         .iter()
+        .chain([(0.0, 0.0)].iter().filter(|_| !avoid.is_empty()))
+        .chain(&avoid)
         .map(|p| format!("{:.5},{:.5};", p.0, p.1))
         .collect::<String>();
     let cached = |maps: &Maps| {
@@ -233,7 +276,14 @@ async fn find(app: &App, user: Uuid, points: Vec<(f64, f64)>) -> Result<Route> {
         return Ok(r);
     }
     let url = app.maps.url.clone();
-    let r = tokio::task::spawn_blocking(move || fetch(&url, &points)).await??;
+    let r = tokio::task::spawn_blocking(move || {
+        // Going around a report is a wish: with no road left, take the usual one.
+        match fetch(&url, &points, &avoid) {
+            Err(_) if !avoid.is_empty() => fetch(&url, &points, &[]),
+            r => r,
+        }
+    })
+    .await??;
     let mut m = app.maps.recent.lock().unwrap();
     if m.len() >= 300 {
         m.clear();
@@ -247,7 +297,7 @@ async fn route(
     User(me): User,
     Json(q): Json<RouteQuery>,
 ) -> Result<Json<Route>> {
-    find(&app, me, q.points).await.map(Json)
+    find(&app, me, q).await.map(Json)
 }
 
 /// Checks the stops and computes what is stored with them.
@@ -263,7 +313,11 @@ pub async fn make_plan(app: &App, user: Uuid, p: NewPlan) -> Result<Plan> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let r = find(app, user, stops.iter().map(|s| (s.lat, s.lng)).collect()).await?;
+    let q = RouteQuery {
+        points: stops.iter().map(|s| (s.lat, s.lng)).collect(),
+        live: false,
+    };
+    let r = find(app, user, q).await?;
     Ok(Plan {
         id: Uuid::new_v4(),
         name,

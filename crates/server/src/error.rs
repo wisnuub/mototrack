@@ -6,6 +6,7 @@ use axum::{
 use moto_shared::api::ApiError;
 
 /// Anything a handler can fail with. `Client` text is shown to the user as is.
+#[derive(Debug)]
 pub enum Error {
     Client(StatusCode, String),
     Internal(anyhow::Error),

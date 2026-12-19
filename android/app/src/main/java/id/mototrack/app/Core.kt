@@ -25,6 +25,7 @@ object Core {
     @JvmStatic external fun share(on: Boolean)
     /** A trip as JSON, or "" to stop. */
     @JvmStatic external fun navigate(trip: String)
+    @JvmStatic external fun autostart(lines: String)
     @JvmStatic external fun navMute(muted: Boolean)
     @JvmStatic external fun navTrip(): String
     @JvmStatic external fun voiceJoin(group: String)

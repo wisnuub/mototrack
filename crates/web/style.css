@@ -389,6 +389,31 @@ dd { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; w
 .dest-row .round { margin: 0 -10px 0 -6px; color: var(--muted); }
 .dest-row .round .icon { width: 19px; }
 .dest-text { flex: 1; min-width: 0; display: grid; padding: 4px 0; }
+/* Meeting point and who comes, like a calendar invite. */
+.meetup { display: grid; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.meetup .dest-row { border: 0; }
+.answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.answer {
+  display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; column-gap: 6px; row-gap: 2px;
+  min-height: 58px; padding: 6px 6px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); font: inherit;
+}
+.answer span { grid-column: 1 / -1; font-size: .86rem; font-weight: 700; line-height: 1.15; text-align: center; }
+.answer b { font-weight: 800; }
+.answer .icon { width: 17px; }
+.answer[aria-pressed="true"] { border-color: transparent; color: #fff; }
+.a-yes[aria-pressed="true"] { background: var(--ok); }
+.a-no[aria-pressed="true"] { background: var(--danger); }
+.a-maybe[aria-pressed="true"] { background: #6b7480; }
+.going { display: flex; align-items: center; gap: 6px; color: var(--muted); overflow-wrap: anywhere; }
+.going.there { color: var(--ok); font-weight: 700; }
+.going .icon { width: 15px; flex: none; }
+.today { border-bottom: 1px solid var(--line); }
+.today summary { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; list-style: none; font-weight: 700; color: var(--muted); }
+.today summary::-webkit-details-marker { display: none; }
+.today summary span { flex: 1; }
+.today summary small { min-width: 22px; padding: 2px 7px; border-radius: 9px; background: var(--bg); text-align: center; }
+.today .row { min-height: 48px; }
+.today .btn.small { min-height: 34px; padding: 0 10px; font-size: .85rem; }
 
 .members { margin: -8px -16px 0; }
 .member { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; }
@@ -441,6 +466,12 @@ dd { font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; w
 .is-me .rider-face { border-color: var(--accent); }
 .is-me .rider-arrow::before { border-bottom-color: var(--accent); }
 .is-stale .rider-face { filter: grayscale(1); opacity: .65; }
+/* No word from the phone for a while: "..." until it is back or gone. */
+.is-stale::after {
+  content: "…"; position: absolute; top: -6px; right: -8px; min-width: 24px; height: 18px; padding: 0 5px;
+  display: grid; place-items: center; border-radius: 9px; background: #15191c; color: #fff;
+  font: 800 15px/1 Overpass, sans-serif; letter-spacing: 1px; border: 2px solid #fff; box-sizing: border-box;
+}
 .is-sos .rider-face { border-color: #c81e2c; animation: sos 1.1s infinite; }
 .is-sos .rider-tag { background: #c81e2c; }
 @keyframes sos { from { box-shadow: 0 0 0 0 rgb(200 30 44 / .7); } to { box-shadow: 0 0 0 26px rgb(200 30 44 / 0); } }

@@ -7,6 +7,7 @@ pub mod groups;
 pub mod hof;
 pub mod hub;
 pub mod maps;
+pub mod meetups;
 pub mod people;
 pub mod rides;
 pub mod speed;
@@ -40,6 +41,7 @@ pub struct AppState {
     pub hub: hub::Hub,
     pub limiter: auth::Limiter,
     pub maps: maps::Maps,
+    pub meetups: meetups::Meetups,
     pub policy: attest::Policy,
     /// Serials of attestation certificates revoked by Google.
     pub revoked: RwLock<HashSet<String>>,
@@ -79,11 +81,13 @@ pub async fn state(db: PgPool, policy: attest::Policy) -> anyhow::Result<App> {
         hub: Default::default(),
         limiter: Default::default(),
         maps: Default::default(),
+        meetups: Default::default(),
         policy,
         revoked: Default::default(),
         titles: Default::default(),
     });
     groups::load_all(&app).await?;
+    meetups::load_all(&app).await?;
     Ok(app)
 }
 
@@ -105,6 +109,7 @@ pub fn router(app: App, web: &Path) -> Router {
         .merge(people::router())
         .merge(speed::router())
         .merge(events::router())
+        .merge(meetups::router())
         .route("/health", get(|| async { "ok" }))
         .fallback(|| async { error::not_found() });
     let files = tower::ServiceBuilder::new()
