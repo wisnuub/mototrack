@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        fastestRefresh()
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this)
         web.setBackgroundColor(getColor(R.color.icon))
@@ -60,6 +61,22 @@ class MainActivity : Activity() {
         fitBars(frame)
         setContentView(frame)
         web.loadUrl(start(intent))
+    }
+
+    /**
+     * Asks for the screen's fastest mode at the current resolution, e.g.
+     * 120 Hz, which many phones otherwise keep apps from. The phone's own
+     * refresh setting still has the last word.
+     */
+    private fun fastestRefresh() {
+        @Suppress("DEPRECATION")
+        val d = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+        d ?: return
+        val now = d.mode
+        val best = d.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 
     /** Invitation links keep their code. */
